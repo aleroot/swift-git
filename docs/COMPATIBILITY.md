@@ -1,0 +1,57 @@
+# Compatibility
+
+What swift-git reads, what it leaves out, and where its answers differ from the `git` command.
+
+## What it reads
+
+| Area | Supported |
+|---|---|
+| **Objects** | loose objects, packs (version 1 and 2 indexes, offset and reference deltas), alternates, SHA-1 and SHA-256, commit-graph files and chains |
+| **References** | loose references, `packed-refs`, symbolic references, detached and unborn `HEAD` |
+| **Layout** | normal and bare repositories, linked worktrees, submodule git directories, `core.worktree`, shallow clones |
+| **Index** | versions 2, 3 and 4, the cache tree, conflicts, intent-to-add, assume-unchanged, skip-worktree |
+| **Working tree** | `lstat` comparison with racy-entry handling (`core.checkStat`, `core.trustCTime`), `.gitignore`, `info/exclude` and the global excludes file, `core.ignoreCase`, `core.precomposeUnicode`, `core.fileMode`, `core.symlinks`, submodule state with `submodule.<name>.ignore` and `diff.ignoreSubmodules`, nested repositories and worktrees as single untracked entries |
+| **Conversion** | `core.autocrlf`, the `text`, `eol`, `crlf` and `ident` attributes, Git LFS pointers (`filter=lfs`): files are compared in the form git stores them in |
+| **Attributes** | `.gitattributes` in every directory, `info/attributes`, the user's attributes file; `binary`, `diff`, `-diff` and a driver declared `diff.<driver>.binary` decide whether a file gets a text diff (never for a symlink, as in git) |
+| **Diff** | Myers' algorithm in linear space, git's hunks, rename detection with git's pairs and similarity figures, binary detection, unified output with git's path quoting and unambiguous abbreviated IDs |
+| **History** | log in commit-date order, the history of a path with git's simplification, merge base, ahead/behind counts that survive skewed commit dates |
+| **Revisions** | names, abbreviated IDs, `~N`, `^N`, `^{type}`, `@{upstream}`, `revision:path` |
+
+Configuration comes from the user's and the repository's files and what they include (`include`,
+`includeIf` with `gitdir` and `onbranch`); the system-wide file is not read.
+
+A file that may not be read counts as modified, as in git; its patch has no hunks and
+`omission` set to `.unreadable`.
+
+Reftable reference storage, split indexes, sparse indexes and unknown repository extensions raise
+`GitError.unsupported` rather than give wrong answers. A missing object of a partial clone raises `GitError.objectNotFound`.
+
+Not applied: content filters that run a program (`filter` drivers other than LFS,
+`working-tree-encoding`), user-defined attribute macros, `includeIf` with `hasconfig`,
+replace references and grafts. An fsmonitor hook is not asked which files changed: the files are
+looked at. Not produced: function names in hunk headers, copy detection, blame.
+
+## Where it differs from the `git` command
+
+- git refuses to run when configuration files include each other in a circle. swift-git stops
+  following them after ten levels.
+- `git status` calls a file modified as soon as its size differs from the one in the index, even
+  when `git diff` then shows nothing (a file rewritten with other line endings, typically).
+  swift-git compares the content and reports such a file as unchanged, as `git add` would find it.
+- `git diff` leaves out a submodule whose only change is untracked files inside it, while
+  `git status` lists it. swift-git lists it in both.
+- A change of up to a few hundred lines is always shown in its shortest form, as
+  `git diff --minimal` shows it. On larger rewrites both git and swift-git stop looking for the
+  shortest form, and may stop at different, equally valid diffs.
+- Where a block of added or removed lines could sit in more than one place (an added blank line
+  among blank lines), git moves it by its indentation heuristic and swift-git leaves it where the
+  diff found it. The lines and their counts are the same.
+- A path with an unresolved conflict is diffed between "our" side and the file on disk; `git diff`
+  shows only `* Unmerged path`.
+- A tree object holding the same name twice (only a damaged or hand-made tree does) is read
+  entry by entry; git merges the duplicates.
+- A tracked path whose name is too long for the file system to create is reported deleted; git
+  says nothing about it.
+- `unifiedText` is a Swift `String`: bytes of a file that are not UTF-8 appear as U+FFFD. Paths
+  are written as with `core.quotePath=false`, UTF-8 as is, and abbreviated IDs as with
+  `--abbrev=7`: seven characters, more when needed to be unambiguous.

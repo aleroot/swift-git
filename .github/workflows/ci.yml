@@ -1,0 +1,95 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Build & test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # The oldest system and the oldest compiler the package supports.
+      - name: Select Xcode
+        if: matrix.os == 'macos-15'
+        run: sudo xcode-select -s /Applications/Xcode_26.0.1.app
+
+      - name: Toolchain and runtime
+        run: |
+          swift --version
+          git --version
+          sw_vers
+
+      - name: Build (warnings are errors)
+        run: swift build -Xswiftc -warnings-as-errors
+
+      - name: Test
+        run: swift test --parallel
+
+      - name: Test optimized code
+        run: swift test -c release --parallel -Xswiftc -warnings-as-errors
+
+      # git's own repository is the reference: every object, status, diffs, renames, path
+      # histories, merge bases and counts are compared with what git itself reports, and its
+      # table of glob patterns is run against the matcher.
+      - name: Cache git's repository
+        id: reference
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/git
+          key: reference-git-v2.51.0
+
+      - name: Clone git's repository
+        if: steps.reference.outputs.cache-hit != 'true'
+        run: git clone --quiet --branch v2.51.0 https://github.com/git/git "$RUNNER_TEMP/git"
+
+      - name: Cross-check against git on its own repository
+        env:
+          SWIFTGIT_REAL_REPOS: ${{ runner.temp }}/git
+          SWIFTGIT_GIT_SOURCE: ${{ runner.temp }}/git
+        run: swift test -c release --skip-build --filter "RealRepositoryTests|GlobTests"
+
+      - name: Thread sanitizer
+        run: swift test --sanitize=thread
+
+      - name: Address sanitizer
+        run: swift test --sanitize=address
+
+  docs:
+    name: Documentation
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode
+        run: sudo xcode-select -s /Applications/Xcode_26.0.1.app
+      # The DocC plugin is appended to the checkout instead of the manifest, so that it never
+      # appears in the dependency graph of an app.
+      - name: Check the DocC catalog (warnings are errors)
+        run: |
+          printf '\npackage.dependencies.append(\n    .package(url: "https://github.com/swiftlang/swift-docc-plugin", from: "1.0.0")\n)\n' >> Package.swift
+          swift package plugin generate-documentation --target SwiftGit --warnings-as-errors --analyze
+
+  ios:
+    name: Build (iOS)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode
+        run: sudo xcode-select -s /Applications/Xcode_26.0.1.app
+      - name: Cross-compile for the iOS 18 simulator (deployment floor)
+        run: |
+          swift build --target SwiftGit \
+            --sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" \
+            --triple arm64-apple-ios18.0-simulator \
+            -Xswiftc -warnings-as-errors
