@@ -36,6 +36,23 @@ extension Fixture {
 
 /// Working tree files are compared in the form git stores them in.
 @Suite struct ConversionTests {
+    @Test func identChangesInvalidateCachedBlobIDs() throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        try fixture.write("a.txt", "$Id$\n")
+        try fixture.commit("keyword")
+        try fixture.write("a.txt", "$Id: expanded $\n")
+        let repository = try fixture.openIsolated()
+        let status = try #require(FileSystem.status(of: fixture.path + "/a.txt"))
+        let filter = try #require(repository.contentLoader().workingTree?.filter)
+        let signature = StatCache.Signature(status, conversion: filter.conversion(for: "a.txt"), indexed: nil)
+        let version = try #require(repository.changes(.unstaged).first?.new?.id)
+        repository.statCache.insert(version, for: "a.txt", signature: signature, readAt: StatCache.now() + 5)
+        #expect(repository.statCache.id(of: "a.txt", signature: signature) == version)
+        try fixture.write(".git/info/attributes", "*.txt ident\n")
+        #expect(try repository.changes(.unstaged).isEmpty)
+    }
+
     @Test func autocrlfIgnoresLineEndingsOnly() throws {
         let fixture = try Fixture()
         defer { fixture.cleanUp() }

@@ -69,14 +69,16 @@ struct WorkingTreeScanner: Sendable {
 
     /// Blob ID the file at `path` would have if it were added now.
     /// - Parameter indexed: the blob the index has for the path, if any.
-    func hash(path: String, mode: FileMode, indexed: ObjectID? = nil) throws(GitError) -> ObjectID? {
+    func hash(
+        path: String, mode: FileMode, indexed: ObjectID? = nil, conversion: WorkingTreeFilter.Conversion? = nil
+    ) throws(GitError) -> ObjectID? {
         let location = FileSystem.join(root, path)
         if mode.kind == .symlink {
             return try FileSystem.symlinkContent(of: location).map {
                 ObjectHasher.id(of: .blob, content: $0, algorithm: filter.algorithm)
             }
         }
-        return try filter.blobID(ofFileAt: location, path: path) { indexed }
+        return try filter.blobID(ofFileAt: location, conversion: conversion ?? filter.conversion(for: path)) { indexed }
     }
 
     /// Everything in the working tree that is not what the index says.
@@ -626,7 +628,8 @@ private struct Walk {
         let readAt = StatCache.now()
         let hash: ObjectID?
         do throws(GitError) {
-            hash = try scanner.hash(path: path, mode: candidate.mode, indexed: indexed)
+            hash = try scanner.hash(
+                path: path, mode: candidate.mode, indexed: indexed, conversion: signature.conversion)
         } catch  where error.isAccessDenied {
             // Like git, a file that cannot be read counts as modified.
             return FileVersion(mode: candidate.mode, id: nil, source: .workingTree)

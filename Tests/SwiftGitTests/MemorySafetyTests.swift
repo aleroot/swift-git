@@ -48,7 +48,7 @@ import Testing
         let empty = try [UInt8](capacity: 0) { $0.count }
         #expect(empty.isEmpty)
         #expect(throws: GitError.bareRepository) {
-            try [UInt8](capacity: 8) { (_) throws(GitError) in throw .bareRepository }
+            try [UInt8](capacity: 8, filledBy: { (_) throws(GitError) in throw .bareRepository })
         }
     }
 

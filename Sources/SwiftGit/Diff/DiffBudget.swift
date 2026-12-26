@@ -20,7 +20,7 @@ final class DiffBudget: Sendable {
     private let state: Mutex<State>
 
     init(limit: Int, count: Int) {
-        self.limit = limit
+        self.limit = max(0, limit)
         state = Mutex(State(sizes: [Int](repeating: 0, count: count), cutoff: count))
     }
 

@@ -150,6 +150,43 @@ A release build of an executable that calls status, diff, log and ahead/behind, 
 `-dead_strip` and stripped, is 650 KB larger than one that does not use the library; 536 KB when
 the package is built with `-Osize`.
 
+## Change viewer on an 8 GB M1 Mac mini
+
+Separate measurements with Swift 6.4.4 on macOS 27.3, using a local Swift project with
+1,266 tracked files. A disposable clone had one comment appended to each of 40 Swift files.
+With the index refreshed and the filesystem cache warm, the release working-tree benchmark
+reported these medians in milliseconds.
+
+| Operation | git | First call | Kept open |
+|---|---:|---:|---:|
+| Status including untracked files | 10.91 | 3.39 | 2.38 |
+| Tracked status | 7.55 | 2.38 | 1.46 |
+| Tracked diff against HEAD, including unified text | 15.18 | 3.77 | 2.46 |
+
+For memory, a separate arm64 command-line client opened one repository, called `status()`
+11 times, then `diff(.workingTree()).additions` 11 times without retaining previous results.
+The figures below are median **whole-process** peak physical footprints from
+`task_vm_info.ledger_phys_footprint_peak` across seven launches with `-O`. The process
+started around 1.6 MiB. Calling `purgeCaches()` released cache references but did not
+immediately reduce physical footprint in these runs.
+
+| Working tree | After status | After diff |
+|---|---:|---:|
+| Clean | 3.16 MiB | 3.27 MiB |
+| 40 edits | 4.13 MiB | 5.92 MiB |
+| One untracked file with 250,000 repetitions of `x\n` | 2.22 MiB | 21.16 MiB |
+| Same file with `maximumDiffSize = 4096` | 2.20 MiB | 2.75 MiB |
+
+Before skipping line matching for pure insertions and deletions and checking the byte budget
+early, both generated-file runs peaked at 54 MiB. Median diff time fell from 9.42 to 5.71 ms
+for the full result and from 9.16 to 0.20 ms for the omitted result. Two-sided changes can
+still require matching before the output size is known. See [preview limits](USAGE.md#memory).
+
+With whole-module optimization, dead stripping and `strip`, the status and diff client
+added 662,256 bytes at `-O` and 532,352 bytes at `-Osize` compared with the same Foundation
+client without Git calls. App linking, UI retention and concurrent model inference were
+outside these measurements.
+
 ## Reproducing
 
 ```bash

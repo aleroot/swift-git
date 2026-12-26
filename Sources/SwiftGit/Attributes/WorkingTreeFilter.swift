@@ -5,7 +5,12 @@
 /// (`core.autocrlf`, the `text` and `eol` attributes), the `ident` attribute and
 /// Git LFS pointers.
 struct WorkingTreeFilter: Sendable {
-    enum Conversion: Hashable, Sendable {
+    struct Conversion: Hashable, Sendable {
+        let filter: Filter
+        let ident: Bool
+    }
+
+    enum Filter: Hashable, Sendable {
         case none
         /// CRLF becomes LF. When `guessed`, nothing declares the file to be text,
         /// so it is converted only if its content looks like text.
@@ -22,6 +27,10 @@ struct WorkingTreeFilter: Sendable {
 
     func conversion(for path: String) -> Conversion {
         let attributes = attributes.attributes(of: path)
+        return Conversion(filter: filter(for: attributes), ident: attributes["ident"] == .set)
+    }
+
+    private func filter(for attributes: [String: AttributeValue]) -> Filter {
         if attributes["filter"] == .value("lfs") { return .lfsPointer }
 
         switch attributes["text"] ?? attributes["crlf"] {
@@ -38,20 +47,21 @@ struct WorkingTreeFilter: Sendable {
     }
 
     /// ID of the blob that adding the regular file at `location` would create,
-    /// or `nil` when there is no such file. The file is never held in memory.
+    /// or `nil` when there is no such file. Ordinary files are streamed.
     /// - Parameters:
-    ///   - path: repository-relative path, which selects the attributes.
+    ///   - conversion: the attributes and defaults resolved for this path.
     ///   - indexed: the blob the index has for the path, if any.
-    func blobID(ofFileAt location: String, path: String, indexed: () -> ObjectID?) throws(GitError) -> ObjectID? {
+    func blobID(
+        ofFileAt location: String, conversion: Conversion, indexed: () -> ObjectID?
+    ) throws(GitError) -> ObjectID? {
         guard let status = FileSystem.status(of: location), status.kind == .file else { return nil }
         // Files with `$Id$` keywords are rare and small: they are converted whole.
-        if expandsKeywords(path) {
-            return try content(ofFileAt: location, path: path, indexed: indexed).map {
+        if conversion.ident {
+            return try content(ofFileAt: location, conversion: conversion, indexed: indexed).map {
                 ObjectHasher.id(of: .blob, content: $0, algorithm: algorithm)
             }
         }
-        let conversion = conversion(for: path)
-        if conversion == .lfsPointer {
+        if conversion.filter == .lfsPointer {
             return try lfsPointer(forFileAt: location).map {
                 ObjectHasher.id(of: .blob, content: $0, algorithm: algorithm)
             }
@@ -65,10 +75,10 @@ struct WorkingTreeFilter: Sendable {
                 location,
                 { chunk in
                     hasher.update(chunk)
-                    if conversion != .none { statistics.add(chunk) }
+                    if conversion.filter != .none { statistics.add(chunk) }
                 })
         else { return nil }
-        guard case .lineEndings(let guessed) = conversion,
+        guard case .lineEndings(let guessed) = conversion.filter,
             needsNormalizing(statistics, guessed: guessed, indexed: indexed)
         else {
             return hasher.finalize()
@@ -94,16 +104,23 @@ struct WorkingTreeFilter: Sendable {
 
     /// Content of the regular file at `location` as git would store it.
     func content(ofFileAt location: String, path: String, indexed: () -> ObjectID?) throws(GitError) -> [UInt8]? {
-        guard let content = try convertedContent(ofFileAt: location, path: path, indexed: indexed) else { return nil }
-        return expandsKeywords(path) ? Self.collapsingKeywords(content) : content
+        try content(ofFileAt: location, conversion: conversion(for: path), indexed: indexed)
+    }
+
+    private func content(
+        ofFileAt location: String, conversion: Conversion, indexed: () -> ObjectID?
+    ) throws(GitError) -> [UInt8]? {
+        guard let content = try convertedContent(ofFileAt: location, filter: conversion.filter, indexed: indexed)
+        else { return nil }
+        return conversion.ident ? Self.collapsingKeywords(content) : content
     }
 
     private func convertedContent(
-        ofFileAt location: String, path: String, indexed: () -> ObjectID?
+        ofFileAt location: String, filter: Filter, indexed: () -> ObjectID?
     ) throws(GitError)
         -> [UInt8]?
     {
-        switch conversion(for: path) {
+        switch filter {
         case .none:
             return try FileSystem.contents(of: location)
         case .lfsPointer:
@@ -123,7 +140,7 @@ struct WorkingTreeFilter: Sendable {
     /// Upper bound of what `content(ofFileAt:path:indexed:)` would return, without reading the file.
     func contentSize(ofFileAt location: String, path: String) -> Int {
         // A pointer is tiny however large the file it stands for.
-        if conversion(for: path) == .lfsPointer { return Self.lfsPointerLimit }
+        if conversion(for: path).filter == .lfsPointer { return Self.lfsPointerLimit }
         return Int(FileSystem.status(of: location)?.size ?? 0)
     }
 
@@ -145,11 +162,6 @@ struct WorkingTreeFilter: Sendable {
     private static let largestInspectedBlob = 64 << 20
 
     // MARK: ident
-
-    /// The `ident` attribute: the file's `$Id: <blob id> $` keywords are not part of its content.
-    private func expandsKeywords(_ path: String) -> Bool {
-        attributes.attributes(of: path)["ident"] == .set
-    }
 
     /// Turns each `$Id:` keyword, up to the next `$` on the same line, back into `$Id$`.
     static func collapsingKeywords(_ bytes: [UInt8]) -> [UInt8] {

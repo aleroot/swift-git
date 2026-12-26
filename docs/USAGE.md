@@ -24,15 +24,30 @@ between pieces.
 
 ## Memory
 
-`status` needs the same memory whatever the size of the files: 5 MiB on git's repository,
-10 MiB on Linux with its 97,000 files. `patch(for:)` checks sizes first and loads neither side of
-a change when one exceeds `DiffOptions.maximumFileSize` (8 MiB by default); `header(of:)` gives
-the size of a blob without reading it. `diff(_:)` stops adding hunks after
-`DiffOptions.maximumDiffSize` bytes of lines (32 MiB by default): the remaining files are still
-listed, and `FilePatch.omission` says why a file has no hunks.
+For a change viewer, keep one repository open and refresh the list with `status()` on a
+background task. Use `changes(.workingTree())` when you want one combined change per path.
+Load a patch only for the selected change and release it when the selection changes. For
+example, a small preview can start with these limits.
 
-What grows with a request is its result: prefer `changes(_:)` plus `patch(for:)` per visible file to
-`diff(_:)` of a huge comparison, and pass a `limit` to `log`.
+```swift
+var preview = DiffOptions()
+preview.maximumFileSize = 512 * 1024
+preview.maximumFileLines = 10_000
+let patch = try repository.patch(for: change, options: preview)
+```
+
+The byte limit (default 8 MiB per side) checks sizes before line comparison. The line limit
+(unlimited by default) checks both versions after conversion, before allocating line tables.
+It protects against generated files with many short lines. Either limit reports
+`patch.omission == .fileTooLarge`. An untracked file can still be read to compute its ID.
+Ordinary file hashing streams bytes. Keyword expansion and checking a staged blob for CRLF
+can require whole files in memory.
+
+For a combined `diff(_:options:)`, `maximumDiffSize` (default 32 MiB) limits the returned
+line text. Files past the cutoff remain listed with `.diffTooLarge`. This budget does not
+apply to `patch(for:options:)`. Allow additional memory for line numbers, strings, matching
+tables and concurrent workers. Rendering `unifiedText` creates another string. Pass a
+`limit` to `log` when showing recent commits.
 
 Caches hold up to 16 MiB of objects, 8 MiB of delta bases per pack and the graph of up to 131,072
 commits. They are emptied when the system reports memory pressure, and by `purgeCaches()`.

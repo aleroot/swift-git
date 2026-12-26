@@ -151,6 +151,32 @@ import Testing
         #expect(try repository.diff(.unstaged, options: options).patches.first?.omission == .fileTooLarge)
     }
 
+    @Test func boundsShortLinesBeforeMatching() throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        try fixture.write("a", "a\nb\nc")
+        try fixture.commit("three lines")
+        try fixture.write("a", "a\nb\n")
+        try fixture.write("b", "1\n2\n")
+        try fixture.write("c", "1\n2")
+        try fixture.write("d", String(repeating: "\n", count: 100_000))
+        let repository = try fixture.openIsolated()
+        var options = DiffOptions()
+        options.maximumFileLines = 2
+        let patches = try repository.diff(.unstaged, options: options).patches
+        #expect(patches.map(\.omission) == [.fileTooLarge, nil, nil, .fileTooLarge])
+        #expect(patches.map(\.additions) == [0, 2, 2, 0])
+        options.maximumFileLines = .max
+        options.maximumDiffSize = 14
+        let limited = try repository.diff(.unstaged, options: options)
+        #expect(limited.patches.map(\.omission) == [nil, nil, nil, .diffTooLarge])
+        options.maximumDiffSize = -1
+        #expect(try repository.diff(.unstaged, options: options).patches.allSatisfy { $0.omission == .diffTooLarge })
+        options.maximumFileLines = 1
+        let single = try repository.patch(for: patches[2].change, options: options)
+        #expect(single.omission == .fileTooLarge)
+    }
+
     // MARK: Worktrees
 
     @Test func findsWorktreesWithRelativePaths() throws {

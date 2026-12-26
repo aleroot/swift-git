@@ -53,14 +53,16 @@ extension Repository {
             case .workingTree(let base):
                 changes = try workingTreeChanges(since: base, in: try readIndex(), options: options)
             }
-            return try detectRenames(in: submoduleIgnoreRules().filter(changes), options: options)
+            return try detectRenames(in: filterSubmodules(changes), options: options)
         }
     }
 
     /// The line-level diff of one changed file.
     public func patch(for change: FileChange, options: DiffOptions = DiffOptions()) throws(GitError) -> FilePatch {
         try Cancellation.run { () throws(GitError) -> FilePatch in
-            try patch(for: change, options: options, loader: contentLoader())
+            var single = options
+            single.maximumDiffSize = .max
+            return try patch(for: change, options: single, loader: contentLoader())
         }
     }
 
@@ -96,6 +98,25 @@ extension Repository {
 
         let old = try loader.bytes(of: change.old, at: oldPath)
         let new = try loader.bytes(of: change.new, at: change.path)
+        let changesType = change.old != nil && change.new != nil && change.old?.mode.kind != change.new?.mode.kind
+        let isBinary = isDiffable != true && (TextDiff.isBinary(old) || TextDiff.isBinary(new))
+        if changesType || !isBinary {
+            if TextDiff.exceedsLineLimit(old, options.maximumFileLines)
+                || TextDiff.exceedsLineLimit(new, options.maximumFileLines)
+            {
+                return abbreviated(
+                    FilePatch(
+                        change: try identified(change, content: new), hunks: [], isBinary: true, omission: .fileTooLarge
+                    ))
+            }
+            // Every byte of a one-sided change appears in its hunk. UTF-8 repair and
+            // a missing final newline can only increase the charged size.
+            if !changesType, old.isEmpty || new.isEmpty,
+                max(old.count, new.count) > max(0, options.maximumDiffSize)
+            {
+                return FilePatch(change: change, hunks: [], isBinary: true, omission: .diffTooLarge)
+            }
+        }
         let change = try identified(change, content: new)
         if let oldKind = change.old?.mode.kind, let newKind = change.new?.mode.kind, oldKind != newKind {
             // A file that changed type is replaced wholesale, never line-matched, and each side
@@ -114,7 +135,6 @@ extension Repository {
             patch.newSideIsBinary = newIsBinary
             return abbreviated(patch)
         }
-        let isBinary = isDiffable != true && (TextDiff.isBinary(old) || TextDiff.isBinary(new))
         let hunks = isBinary ? [] : TextDiff.hunks(old: old, new: new, context: options.contextLines)
         return abbreviated(FilePatch(change: change, hunks: hunks, isBinary: isBinary))
     }
@@ -162,20 +182,28 @@ extension Repository {
     public func diff(_ target: DiffTarget, options: DiffOptions = DiffOptions()) throws(GitError) -> Diff {
         try Cancellation.run { () throws(GitError) -> Diff in
             let changes = try changes(target, options: options)
+            guard !changes.isEmpty else { return Diff(patches: []) }
             // One loader for all files: configuration and attribute files are read once.
             let loader = contentLoader()
             let budget = DiffBudget(limit: options.maximumDiffSize, count: changes.count)
-            var patches = try Parallel.map(changes.count) { (item) throws(GitError) -> FilePatch? in
-                guard !budget.isSpent(before: item) else { return nil }
+            var patches = try Parallel.map(changes.count) { (item) throws(GitError) -> FilePatch in
+                guard !budget.isSpent(before: item) else {
+                    return FilePatch(change: changes[item], hunks: [], isBinary: true, omission: .diffTooLarge)
+                }
                 let patch = try patch(for: changes[item], options: options, loader: loader)
-                budget.spend(patch.textSize, on: item)
+                if patch.omission == .diffTooLarge {
+                    // Early rejection above implies the limit is smaller than a buffer.
+                    budget.spend(max(0, options.maximumDiffSize) + 1, on: item)
+                } else {
+                    budget.spend(patch.textSize, on: item)
+                }
                 return patch
             }
             // Which files are left out depends on their order alone, not on which were done first.
             for item in budget.firstOmitted..<changes.count {
                 patches[item] = FilePatch(change: changes[item], hunks: [], isBinary: true, omission: .diffTooLarge)
             }
-            return Diff(patches: patches.compactMap { $0 })
+            return Diff(patches: patches)
         }
     }
 
@@ -183,11 +211,13 @@ extension Repository {
     public func status(options: DiffOptions = DiffOptions()) throws(GitError) -> Status {
         try Cancellation.run { () throws(GitError) -> Status in
             let index = try readIndex()
-            let staged = try detectRenames(
-                in: try differ.changes(from: try tree(ofCommit: nil), to: index), options: options)
+            let head = try head()
+            var tree: ObjectID?
+            if let tip = head.commitID { tree = try objects.peel(tip, to: .tree) }
+            let staged = try detectRenames(in: try differ.changes(from: tree, to: index), options: options)
             // A submodule set to `ignore = all` still shows a staged commit change, as in git.
             let unstaged = try detectRenames(
-                in: submoduleIgnoreRules().filter(Self.changes(try scan(index, options), in: index)), options: options)
+                in: filterSubmodules(Self.changes(try scan(index, options), in: index)), options: options)
 
             // Both lists are sorted by path: one pass pairs them up.
             var entries: [StatusEntry] = []
@@ -208,7 +238,7 @@ extension Repository {
                 if order <= 0 { stagedIndex += 1 }
                 if order >= 0 { unstagedIndex += 1 }
             }
-            return Status(head: try head(), state: state(), entries: entries)
+            return Status(head: head, state: state(), entries: entries)
         }
     }
 
@@ -403,6 +433,13 @@ extension Repository {
             isDirty = (try? submodule.changes(.workingTree(), options: options).isEmpty) == false
         }
         return SubmoduleState(head: try? submodule.references.resolve("HEAD")?.id, isDirty: isDirty)
+    }
+
+    /// Avoid reading configuration again when the list cannot contain a submodule change.
+    private func filterSubmodules(_ changes: [FileChange]) -> [FileChange] {
+        guard changes.contains(where: { $0.old?.mode.kind == .gitlink || $0.new?.mode.kind == .gitlink })
+        else { return changes }
+        return submoduleIgnoreRules().filter(changes)
     }
 
     /// Which submodule changes to leave out, from the configuration and the working tree's `.gitmodules`.

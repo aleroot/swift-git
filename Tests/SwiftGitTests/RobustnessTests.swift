@@ -213,11 +213,14 @@ import zlib
                             if let head = try? repository.head().commitID { _ = try? repository.diff(.commit(head)) }
                         }
                         calls += 1
+                        // Leave the writer a turn even on machines with eight or fewer cores.
+                        await Task.yield()
                     }
                     return calls
                 }
             }
             group.addTask {
+                defer { _ = isDone.next() }
                 for round in 0..<12 {
                     try fixture.write("src/round\(round).swift", "let round = \(round)\n")
                     try fixture.write("big.txt", String(repeating: "round \(round)\n", count: 300))
@@ -231,7 +234,6 @@ import zlib
                     }
                     try fixture.write("scratch.txt", "uncommitted \(round)\n")
                 }
-                _ = isDone.next()
                 return 0
             }
             var calls = 0

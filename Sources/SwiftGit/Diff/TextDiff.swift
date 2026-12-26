@@ -13,10 +13,20 @@ enum TextDiff {
         bytes.withSpan { $0.extracting(first: 8000).firstIndex(of: 0) != nil }
     }
 
+    static func exceedsLineLimit(_ bytes: [UInt8], _ limit: Int) -> Bool {
+        guard bytes.count > limit else { return false }
+        var remaining = max(0, limit)
+        for byte in bytes where byte == 0x0A {
+            guard remaining > 0 else { return true }
+            remaining -= 1
+        }
+        return remaining == 0 && !bytes.isEmpty && bytes.last != 0x0A
+    }
+
     static func hunks(old: [UInt8], new: [UInt8], context: Int) -> [Hunk] {
         old.withUnsafeBytes { old in
             new.withUnsafeBytes { new in
-                hunks(old: old, new: new, context: max(context, 0))
+                hunks(old: old, new: new, context: min(max(context, 0), max(old.count, new.count)))
             }
         }
     }
@@ -31,11 +41,19 @@ enum TextDiff {
 
         var oldLines = LineTable(old, range: oldMiddle, context: context)
         var newLines = LineTable(new, range: newMiddle, context: context)
-        var interner = LineInterner(capacity: oldLines.changeable.count + newLines.changeable.count)
+        let oldCount = oldLines.changeable.count, newCount = newLines.changeable.count
+        // Once the common ends are trimmed, a pure insertion or deletion needs no matching.
+        if oldCount == 0 || newCount == 0 {
+            var builder = HunkBuilder(old: oldLines, new: newLines, context: context)
+            var hunks: [Hunk] = []
+            builder.add(deletions: 0..<oldCount, additions: 0..<newCount, into: &hunks)
+            builder.finish(into: &hunks)
+            return hunks
+        }
+
+        var interner = LineInterner(capacity: oldCount + newCount)
         oldLines.intern(with: &interner)
         newLines.intern(with: &interner)
-        let oldCount = oldLines.changeable.count, newCount = newLines.changeable.count
-
         let (oldChanged, newChanged) = MyersDiff.changes(
             old: oldLines.identifiers, new: newLines.identifiers, identifierCount: interner.count)
 
@@ -207,10 +225,10 @@ private struct LineTable {
 /// lines, whose bytes have to outlive it.
 private struct LineInterner: ~Copyable {
     private struct Slot {
-        var hash: UInt64
         var start: UnsafeRawPointer?
         /// Negative while the slot is free.
         var length: Int
+        var hash: UInt32
         var identifier: UInt32
     }
 
@@ -222,7 +240,7 @@ private struct LineInterner: ~Copyable {
         var size = 16
         while size < capacity * 2 { size <<= 1 }
         mask = size - 1
-        slots = OwnedBuffer(repeating: Slot(hash: 0, start: nil, length: -1, identifier: 0), count: size)
+        slots = OwnedBuffer(repeating: Slot(start: nil, length: -1, hash: 0, identifier: 0), count: size)
     }
 
     @inline(__always)
@@ -244,7 +262,7 @@ private struct LineInterner: ~Copyable {
     }
 
     mutating func identifier(of line: UnsafeRawBufferPointer) -> UInt32 {
-        let hash = Self.hash(line)
+        let hash = UInt32(truncatingIfNeeded: Self.hash(line))
         var slot = Int(truncatingIfNeeded: hash) & mask
         while true {
             let known = slots[slot]
@@ -254,7 +272,7 @@ private struct LineInterner: ~Copyable {
             }
             slot = (slot + 1) & mask
         }
-        slots[slot] = Slot(hash: hash, start: line.baseAddress, length: line.count, identifier: UInt32(count))
+        slots[slot] = Slot(start: line.baseAddress, length: line.count, hash: hash, identifier: UInt32(count))
         count += 1
         return UInt32(count - 1)
     }
@@ -296,6 +314,9 @@ private struct HunkBuilder {
         let oldStart = oldLine, newStart = newLine
 
         var lines: [DiffLine] = []
+        if changes.count == 1 {
+            lines.reserveCapacity(before + first.deletions.count + first.additions.count + after)
+        }
         func appendContext(upTo oldEnd: Int) {
             while oldLine < oldEnd {
                 lines.append(

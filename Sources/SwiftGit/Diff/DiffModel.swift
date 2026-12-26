@@ -124,6 +124,9 @@ public struct DiffOptions: Sendable, Hashable {
     public var renameLimit = 1000
     /// Files larger than this are reported without a line-level diff.
     public var maximumFileSize = 8 << 20
+    /// Skip line matching if either text version exceeds this many lines.
+    /// Useful for generated files with many short lines. Unlimited by default.
+    public var maximumFileLines = Int.max
     /// How many bytes of lines `Repository.diff(_:options:)` returns at most. The files are taken
     /// in order; from the first one that no longer fits they are reported without hunks, with
     /// `FilePatch.omission` set to `.diffTooLarge`.
@@ -170,7 +173,7 @@ public struct Hunk: Sendable, Hashable {
 public struct FilePatch: Sendable, Hashable, Identifiable {
     /// Why the hunks of a file were left out although it may be text.
     public enum Omission: Sendable, Hashable {
-        /// The file exceeds `DiffOptions.maximumFileSize`.
+        /// The file exceeds `DiffOptions.maximumFileSize` or `DiffOptions.maximumFileLines`.
         case fileTooLarge
         /// The files up to this one exceed `DiffOptions.maximumDiffSize`.
         /// `Repository.patch(for:options:)` still gives its hunks.

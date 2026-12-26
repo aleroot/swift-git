@@ -31,7 +31,7 @@ final class StatCache: Sendable {
             inode = status.inode
             self.conversion = conversion
             // Only a guess about line endings looks at the staged blob.
-            self.indexed = conversion == .lineEndings(guessed: true) ? indexed : nil
+            self.indexed = conversion.filter == .lineEndings(guessed: true) ? indexed : nil
         }
     }
 
