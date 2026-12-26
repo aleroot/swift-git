@@ -55,6 +55,7 @@ final class GitIndex: Sendable {
     /// Otherwise `Slot.path` is an offset in the file.
     private let expandedPaths: OwnedBuffer<UInt8>?
     private let hashLength: Int
+    private let entriesEnd: Int
     private let cacheTree: [CacheTreeNode]
 
     // MARK: Entries
@@ -276,6 +277,7 @@ final class GitIndex: Sendable {
         slots = OwnedBuffer()
         expandedPaths = nil
         hashLength = algorithm.byteCount
+        entriesEnd = 12
         cacheTree = []
     }
 
@@ -401,6 +403,7 @@ final class GitIndex: Sendable {
         self.slots = slots
         expandedPaths = version == 4 ? consume expanded : nil
         self.hashLength = hashLength
+        entriesEnd = position
         cacheTree = try Self.readExtensions(file, from: position, to: end, hashLength: hashLength)
         self.conflicts = conflicts.mapValues(Conflict.init(stages:))
         modificationSeconds = file.modificationSeconds
@@ -487,5 +490,173 @@ final class GitIndex: Sendable {
         }
         nodes[node].end = nodes.count
         return true
+    }
+}
+
+// MARK: - Index restore
+
+extension GitIndex {
+    struct Edit {
+        let path: String
+        let positions: Range<Int>
+        let replacement: FileVersion?
+    }
+
+    /// Check the exact bytes of the path and the version that the caller reviewed.
+    func check(_ name: String, expected: FileVersion?) throws(GitError) -> Range<Int> {
+        var name = name
+        let range = name.withUTF8 { positions(of: $0) }
+        if range.isEmpty && expected == nil {
+            // Restoring a deleted file must not create both a file and a directory at one path.
+            for slash in name.utf8.indices where name.utf8[slash] == 47 {
+                var parent = String(decoding: name.utf8[..<slash], as: UTF8.self)
+                guard parent.withUTF8({ positions(of: $0).isEmpty }) else { throw .staleChange(path: name) }
+            }
+            var directory = name + "/"
+            let child = directory.withUTF8 { positions(of: $0).lowerBound }
+            if child < count && path(child).starts(with: directory.utf8) { throw .staleChange(path: name) }
+            return range
+        }
+        let first = range.lowerBound
+        guard range.count == 1, stage(first) == 0, !skipsWorkingTree(first), !isIntentToAdd(first),
+            version(first) == expected
+        else { throw .staleChange(path: name) }
+        return range
+    }
+
+    /// Reads can ignore optional caches. A restore must understand the index before writing.
+    func validateForRestore(algorithm: HashAlgorithm) throws(GitError) {
+        guard let file else { return }
+        let end = file.count - hashLength
+        guard entriesEnd <= end else { throw .corrupted("truncated index padding") }
+        var check = Digest(algorithm)
+        check.update(file.pointer(to: 0..<end).span)
+        guard check.finalize(ObjectID.init) == file.id(at: end, byteCount: hashLength) else {
+            throw .corrupted("index checksum mismatch")
+        }
+        try copyExtensions { _ in }
+    }
+
+    /// Copy the unchanged runs directly from the mapping. Only the next path depends on an
+    /// insertion or removal in version 4. A replacement has no cached working file stat.
+    func write(_ edits: [Edit], to output: borrowing AtomicFile, algorithm: HashAlgorithm) throws(GitError) {
+        var digest = Digest(algorithm)
+        try writeEntries(edits, to: output, digest: &digest)
+        let checksum = digest.finalize(ObjectID.init)
+        try output.write(checksum.bytes.span)
+    }
+
+    private func writeEntries(
+        _ edits: [Edit], to output: borrowing AtomicFile, digest: inout Digest
+    ) throws(GitError) {
+        let version = file?.uint32(at: 4) ?? 2
+        let total = edits.reduce(count) { $0 - $1.positions.count + ($1.replacement == nil ? 0 : 1) }
+        func emit(_ bytes: Span<UInt8>) throws(GitError) {
+            digest.update(bytes)
+            try output.write(bytes)
+        }
+        let header: [UInt32] = [UInt32(0x4449_5243).bigEndian, version.bigEndian, UInt32(total).bigEndian]
+        try header.span.withUnsafeBytes { (bytes) throws(GitError) in try emit(bytes.bindMemory(to: UInt8.self).span) }
+        var cursor = 0
+        var previousLength = 0
+        var repair = false
+
+        func copy(until end: Int) throws(GitError) {
+            guard let file, cursor < end else { return }
+            func offset(_ i: Int) -> Int { i == count ? entriesEnd : Int(slots[i].fields) }
+            // A new index timestamp must not make an unrelated racily clean file look clean.
+            func racy(_ i: Int) -> Bool {
+                Int64(field(i, 8)) >= modificationSeconds && field(i, 36) != 0
+            }
+            if repair {
+                let fixed = 42 + hashLength + (field(cursor, 40 + hashLength) & 0x4000_0000 == 0 ? 0 : 2)
+                let position = offset(cursor)
+                var entry = Array(file.pointer(to: position..<(position + fixed)))
+                if racy(cursor) { entry.replaceSubrange(36..<40, with: [0, 0, 0, 0]) }
+                Self.appendPath(path(cursor), after: previousLength, version: version, to: &entry)
+                try emit(entry.span)
+                cursor += 1
+                repair = false
+            }
+            var start = offset(cursor)
+            var scratch: [UInt8] = []
+            while cursor < end {
+                guard racy(cursor) else {
+                    cursor += 1
+                    continue
+                }
+                let position = offset(cursor)
+                try emit(file.pointer(to: start..<position).span)
+                // A fresh checkout can have thousands of entries in the same second.
+                let limit = min(position + 65536, offset(end))
+                scratch.removeAll(keepingCapacity: true)
+                scratch.append(contentsOf: file.pointer(to: position..<limit))
+                repeat {
+                    if racy(cursor) {
+                        let size = offset(cursor) - position + 36
+                        scratch[size] = 0
+                        scratch[size + 1] = 0
+                        scratch[size + 2] = 0
+                        scratch[size + 3] = 0
+                    }
+                    cursor += 1
+                } while cursor < end && offset(cursor) + 40 <= limit
+                start = min(limit, offset(cursor))
+                try emit(scratch.span.extracting(..<(start - position)))
+            }
+            try emit(file.pointer(to: start..<offset(end)).span)
+            previousLength = path(end - 1).count
+        }
+
+        for edit in edits {
+            try copy(until: edit.positions.lowerBound)
+            cursor = edit.positions.upperBound
+            repair = version == 4
+            guard let value = edit.replacement, let id = value.id else { continue }
+            var entry = [UInt8](repeating: 0, count: 40)
+            withUnsafeBytes(of: value.mode.rawValue.bigEndian) { entry.replaceSubrange(24..<28, with: $0) }
+            entry += id.bytes
+            let length = edit.path.utf8.count
+            withUnsafeBytes(of: UInt16(min(length, 4095)).bigEndian) { entry.append(contentsOf: $0) }
+            Self.appendPath(edit.path.utf8, after: previousLength, version: version, to: &entry)
+            try emit(entry.span)
+            previousLength = length
+        }
+        try copy(until: count)
+        try copyExtensions(emit)
+    }
+
+    private func copyExtensions(_ emit: (Span<UInt8>) throws(GitError) -> Void) throws(GitError) {
+        guard let file else { return }
+        let end = file.count - hashLength
+        var at = entriesEnd
+        while at < end {
+            guard end - at >= 8 else { throw .corrupted("truncated index extension") }
+            let next = at + 8 + Int(file.uint32(at: at + 4))
+            guard next <= end else { throw .corrupted("invalid index extension length") }
+            switch file.uint32(at: at) {
+            case 0x5245_5543: try emit(file.pointer(to: at..<next).span)  // REUC: resolve undo
+            case 0x5452_4545, 0x554E_5452, 0x4653_4D4E, 0x454F_4945, 0x4945_4F54: break  // caches
+            default: throw .unsupported("index extension during restore")
+            }
+            at = next
+        }
+    }
+
+    private static func appendPath(
+        _ path: some Collection<UInt8>, after length: Int, version: UInt32, to entry: inout [UInt8]
+    ) {
+        if version == 4 {
+            var strip = length
+            let start = entry.count
+            entry.append(UInt8(strip & 127))
+            while strip >= 128 {
+                strip = (strip >> 7) - 1
+                entry.append(UInt8(strip & 127) | 128)
+            }
+            entry[start...].reverse()
+        }
+        entry.append(contentsOf: path)
+        entry.append(contentsOf: repeatElement(0, count: version == 4 ? 1 : 8 - entry.count % 8))
     }
 }

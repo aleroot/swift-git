@@ -1,13 +1,12 @@
 # ``SwiftGit``
 
-The read side of git: status, diffs, branches and history of a repository on disk.
+Inspect a local git repository and restore reviewed changes.
 
 ## Overview
 
-SwiftGit reads git repositories directly. It answers what a change viewer or a coding agent asks
-of a repository (which branch is checked out, what is staged, edited and untracked, how two
-states differ line by line, what happened before) and it never writes to one or talks to a
-remote. There is no `git` binary, no libgit2 and no network code behind it.
+SwiftGit reads git repositories directly. Only explicit restore operations write to disk.
+Use them to discard an unstaged edit or to unstage a change. The library uses no git
+executable, libgit2 or network connection.
 
 ```swift
 import SwiftGit
@@ -41,6 +40,8 @@ than one that was just opened.
 - ``FileVersion``
 - ``DiffTarget``
 - ``DiffOptions``
+- ``RestoreTarget``
+- ``RestoreBlock``
 
 ### Line-level diffs
 

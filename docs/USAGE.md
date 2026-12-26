@@ -1,5 +1,42 @@
 # Using swift-git in an app
 
+## Restore a reviewed change
+
+Keep the exact change or block shown in the preview. After confirmation, call one overload
+on a background task. Check for unsaved editor buffers in the app before discarding edits.
+
+```swift
+// From StatusEntry.unstaged
+try repository.restore(unstagedChange, in: .workingTree)
+
+// From StatusEntry.staged
+try repository.restore(stagedChange, in: .index)
+
+// From a staged preview, after the user selects a block
+let block = stagedPatch.restoreBlocks[selectedIndex]
+try repository.restore(block, in: .index)
+```
+
+| Destination | Source | Effect |
+|---|---|---|
+| `.workingTree` | Index | Discards unstaged edits or restores a missing tracked file. Staging stays intact. |
+| `.index` | HEAD | Unstages edits. A staged addition becomes untracked. Working files stay intact. |
+
+Each block covers one run of changed lines. Adjacent runs separated by context are independent.
+A staged rename restores both index paths in one transaction. Select the whole rename.
+After a restore, refresh the affected paths. On `GitError.staleChange`, refresh and ask for
+confirmation again. Never retry a destructive action with a newer change automatically.
+
+Use trusted repositories with regular files and existing parent directories.
+Both operations require write access to the Git directory for `index.lock`.
+A busy lock returns `GitError.io` with `EEXIST`. Leave the other writer’s lock in place.
+The writer requires an index checksum and rejects unknown extensions. It also
+rejects conflicts, untracked files, submodules, symlinks, sparse and split indexes, and
+unsupported checkout conversions. It does not run filters or hooks. Serialize editor saves
+with restores. Atomic rename protects readers from partial contents, but cannot exclude
+an external writer between the final check and rename. Cancellation stops before publication.
+A successful restore does not change commits or references.
+
 ## Cancellation
 
 `status`, `changes`, `patch`, `diff`, `log`, `mergeBase` and `aheadBehind` stop when the task

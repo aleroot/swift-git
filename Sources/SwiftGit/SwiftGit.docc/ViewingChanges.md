@@ -112,3 +112,15 @@ check it before handing the text to a language model.
 `status` needs the same memory whatever the size of the files. What grows with a request is its
 result: a diff across thousands of commits holds every changed line of every file. Prefer
 `changes` plus `patch` for the files on screen, and give `log` a `limit`.
+
+### Restore a file or a block
+
+After confirmation, pass the change from ``StatusEntry/unstaged`` to
+`repository.restore(change, in: .workingTree)` to discard the edits on disk.
+Pass the change from ``StatusEntry/staged`` to `repository.restore(change, in: .index)`
+to unstage it and keep the working file.
+
+For a partial restore, pass the selected element of ``FilePatch/restoreBlocks`` in place
+of the change. Each block contains a run of additions and deletions between context lines.
+Refresh the preview after a restore or a stale change error. Serialize saves with restores
+and check for unsaved editor buffers before writing to the working tree.

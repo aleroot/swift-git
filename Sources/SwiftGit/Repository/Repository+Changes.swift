@@ -288,7 +288,7 @@ extension Repository {
 
     var differ: SnapshotDiffer { SnapshotDiffer(objects: objects, algorithm: objectFormat) }
 
-    private func readIndex() throws(GitError) -> GitIndex {
+    func readIndex() throws(GitError) -> GitIndex {
         guard layout.workingDirectory != nil else { throw GitError.bareRepository }
         return try GitIndex.read(path: FileSystem.join(layout.gitDirectory, "index"), algorithm: objectFormat)
     }
@@ -426,7 +426,7 @@ extension Repository {
     }
 
     /// Root of the checked-out files and how they convert to blobs, as currently configured.
-    private func workingTree(_ configuration: GitConfig) -> (root: String, filter: WorkingTreeFilter)? {
+    func workingTree(_ configuration: GitConfig) -> (root: String, filter: WorkingTreeFilter)? {
         guard let root = layout.workingDirectory else { return nil }
         let attributes = AttributeSource(
             workingDirectory: root,

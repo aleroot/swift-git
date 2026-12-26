@@ -235,6 +235,30 @@ For a read-only comparison on a repository with modified tracked files, use
 `RUN_BENCHMARKS=1 SWIFTGIT_BENCH_REPO=/path/to/repository swift test -c release --filter RepositoryBenchmarks.changeViewer`.
 It measures the recheck and patch operations separately without saving files.
 
+## Restore on an 8 GB M1 Mac mini
+
+Run `RUN_BENCHMARKS=1 swift test -c release --filter RestoreBenchmarks`.
+The test creates a disposable repository with 10,000 tracked files. The selected file has
+a 128 KiB base, two staged edits and two more edits on disk. Each result is the median
+of 15 calls after two warmups. Setup, preview generation and verification are outside
+the timed section. SwiftGit reuses one repository. Git times include process startup.
+
+| Operation | SwiftGit | Git 2.54.0 |
+|---|---:|---:|
+| Restore the working file | 1.08 ms | 9.39 ms |
+| Restore one working block | 1.08 ms | — |
+| Unstage the file | 1.34 ms | 9.47 ms |
+| Unstage one block, existing blob | 1.56 ms | — |
+| Unstage one block, new blob | 1.83 ms | — |
+| Unstage the file with all index timestamps ambiguous | 1.37 ms | — |
+
+The last case sets the index timestamp earlier than all tracked files. Clearing the
+cached sizes one entry at a time took 43.46 ms before batching.
+
+A stripped release client that calls status, patch and restore was 70,112 bytes larger
+than the status and patch client linked against 0.1.1. Both used Swift 6.4.4, `-O`,
+`-dead_strip` and `strip -x` on macOS 27.3. This measures a standalone client.
+
 ## Reproducing
 
 ```bash

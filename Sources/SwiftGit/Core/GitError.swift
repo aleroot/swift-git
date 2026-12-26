@@ -20,6 +20,8 @@ public enum GitError: Error, Sendable, Hashable, CustomStringConvertible {
     case corrupted(String)
     /// Valid git data that this library does not read yet.
     case unsupported(String)
+    /// The reviewed versions no longer match the restore source or destination.
+    case staleChange(path: String)
     /// A system call failed; `code` is the `errno` value.
     case io(path: String, code: Int32)
     /// The task that made the call was cancelled before the call finished. Nothing it had
@@ -44,6 +46,7 @@ public enum GitError: Error, Sendable, Hashable, CustomStringConvertible {
         case .invalidRevision(let spec): "invalid revision: \(spec)"
         case .corrupted(let detail): "corrupted repository data: \(detail)"
         case .unsupported(let detail): "unsupported: \(detail)"
+        case .staleChange(let path): "change is out of date: \(path)"
         case .io(let path, let code): "I/O error \(code) at \(path)"
         case .cancelled: "cancelled"
         }

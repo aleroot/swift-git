@@ -58,7 +58,7 @@ enum FileSystem {
     /// Passes a file to `body` piece by piece, so that a file of any size can be
     /// digested in constant memory. Returns `false` when the path does not name
     /// a readable regular file.
-    static func read(_ path: String, _ body: (Span<UInt8>) -> Void) throws(GitError) -> Bool {
+    static func read(_ path: String, _ body: (Span<UInt8>) throws(GitError) -> Void) throws(GitError) -> Bool {
         guard let file = try RegularFile(path) else { return false }
         let chunk = UnsafeMutableRawBufferPointer.allocate(byteCount: max(1, min(file.size, 1 << 18)), alignment: 1)
         defer { chunk.deallocate() }
@@ -67,7 +67,7 @@ enum FileSystem {
             try Cancellation.check()
             let count = try file.read(into: chunk)
             if count == 0 { return true }
-            body(chunk.bindMemory(to: UInt8.self).extracting(..<count).span)
+            try body(chunk.bindMemory(to: UInt8.self).extracting(..<count).span)
         }
     }
 

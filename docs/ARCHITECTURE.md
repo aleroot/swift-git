@@ -1,14 +1,14 @@
 # Architecture
 
-`SwiftGit` is one module that reads a git repository and never writes to it. `Repository` is the
+`SwiftGit` is one module for local git repositories. `Repository` is the
 only public entry point; it is `Sendable`, its methods are synchronous, and every error is a
 `GitError` (typed throws throughout). There are no third-party dependencies: SHA-1 and SHA-256
-come from CryptoKit and zlib inflation from the system's libz, each behind one file.
+come from CryptoKit and zlib compression and inflation from the system's libz, each behind one file.
 
 ## Layers
 
 ```text
-Repository            the facade: status, changes, patch, diff, log, branches, objects
+Repository            the facade: status, changes, patch, diff, restore, log, branches, objects
 ├─ History            CommitGraph (log, path history, merge base, ahead/behind), RevisionParser
 ├─ Diff               SnapshotDiffer, TextDiff, MyersDiff, RenameDetector, ContentLoader, UnifiedFormat
 ├─ WorkingTree        WorkingTreeScanner, StatCache            Ignore: IgnoreRules, Glob
@@ -18,7 +18,7 @@ Repository            the facade: status, changes, patch, diff, log, branches, o
 ├─ ObjectStore        ObjectStore (protocol)    ← LooseObjectStore, PackFile, ObjectDatabase; CommitGraphFile;
 │                     SortedNames
 ├─ Objects            Commit, CommitNode, Tree, TreeCursor, Tag, Signature, FileMode
-└─ Core               ObjectID, OwnedBuffer, MappedFile, FileDescriptor, FileSystem,
+└─ Core               ObjectID, OwnedBuffer, MappedFile, FileDescriptor, FileSystem, AtomicFile,
                       DirectoryListing, Inflater, Digest, Parallel,
                       Cancellation, BoundedCache, Lazy, StackGuard, MemoryPressureRelief
 ```
@@ -221,3 +221,19 @@ those states with small repositories, each naming the git script about the same 
 
 No source or test file of git is part of the package. git's own table of glob cases is read from
 a checkout of git at test time when `SWIFTGIT_GIT_SOURCE` names one.
+
+## Restore
+
+Only `Repository.restore` writes to disk. Both destinations take Git’s exclusive
+`index.lock` and validate the index checksum and extensions before using a reviewed change.
+A working tree restore checks the staged entry,
+streams the working bytes through the object hash and publishes a sibling temporary file
+by rename. A block restore borrows the replacement bytes from the indexed blob.
+
+An index restore checks each affected path against HEAD and the index.
+Unchanged runs go from the mapped index
+to the lock file. Entries with ambiguous timestamps have their cached sizes cleared in
+64 KiB batches. Version 4 needs a new path prefix only for the following entry.
+The writer keeps resolve-undo records, drops derived caches and rejects unknown extensions.
+A partial unstage streams a new loose blob through libz and syncs it before publishing the index.
+An interrupted write can leave an unreachable blob, which Git can prune.

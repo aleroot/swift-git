@@ -1,3 +1,4 @@
+import Darwin
 import Synchronization
 
 /// Objects stored one per file under `objects/ab/cdef…`, each a zlib stream of
@@ -101,5 +102,43 @@ private final class FanoutListings: Sendable {
         let names = FileSystem.entries(of: path).map(\.name)
         listings.withLock { $0[path] = Listing(stamp: stamp, names: names) }
         return names
+    }
+}
+
+extension LooseObjectStore {
+    /// Stream the three slices directly into the object. Publish it before the index can refer to it.
+    func writeBlob(
+        prefix: Span<UInt8>, replacement: Span<UInt8>, suffix: Span<UInt8>
+    ) throws(GitError) -> ObjectID {
+        let size = prefix.count + replacement.count + suffix.count
+        guard size <= Inflater.maximumSize else { throw .unsupported("restored blob too large") }
+        let header = Array("blob \(size)\0".utf8)
+        var digest = Digest(algorithm)
+        digest.update(header.span)
+        digest.update(prefix)
+        digest.update(replacement)
+        digest.update(suffix)
+        let id = digest.finalize(ObjectID.init)
+        let hex = id.hex
+        guard let parent = FileDescriptor(opening: directory, flags: O_DIRECTORY | O_NOFOLLOW_ANY) else {
+            throw .io(path: directory, code: errno)
+        }
+        let fanout = String(hex.prefix(2))
+        let folder = FileSystem.join(directory, fanout)
+        if mkdirat(parent.rawValue, fanout, 0o755) != 0 && errno != EEXIST {
+            throw .io(path: folder, code: errno)
+        }
+        let path = path(of: id)
+        if try AtomicFile.original(at: path) != nil {
+            // Validate the on-disk copy even when the repository has this object cached.
+            guard let object = try read(id), object.type == .blob,
+                ObjectHasher.id(of: .blob, content: object.data, algorithm: algorithm) == id
+            else { throw .corrupted("invalid loose blob \(hex)") }
+            return id
+        }
+        let output = try AtomicFile(path, creationMode: 0o444)
+        try writeDeflatedBlob(header: header.span, prefix: prefix, replacement: replacement, suffix: suffix, to: output)
+        try output.publish(replacing: nil, synchronize: true)
+        return id
     }
 }

@@ -92,3 +92,37 @@ struct Inflater: ~Copyable {
         return try inflater.read(into: destination)
     }
 }
+
+/// Compresses a loose blob straight into its temporary file, with bounded scratch space.
+func writeDeflatedBlob(
+    header: Span<UInt8>, prefix: Span<UInt8>, replacement: Span<UInt8>, suffix: Span<UInt8>,
+    to file: borrowing AtomicFile
+) throws(GitError) {
+    var state = z_stream()
+    try withUnsafeMutablePointer(to: &state) { (stream) throws(GitError) in
+        guard deflateInit_(stream, Z_BEST_SPEED, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size)) == Z_OK
+        else { throw .corrupted("cannot initialise zlib encoder") }
+        defer { deflateEnd(stream) }
+        let buffer = UnsafeMutableBufferPointer<UInt8>.allocate(capacity: 65536)
+        defer { buffer.deallocate() }
+        func push(_ bytes: Span<UInt8>, finish: Bool = false) throws(GitError) {
+            try bytes.withUnsafeBufferPointer { (input) throws(GitError) in
+                stream.pointee.next_in = UnsafeMutablePointer(mutating: input.baseAddress)
+                stream.pointee.avail_in = uInt(input.count)
+                repeat {
+                    stream.pointee.next_out = buffer.baseAddress
+                    stream.pointee.avail_out = uInt(buffer.count)
+                    let code = deflate(stream, finish ? Z_FINISH : Z_NO_FLUSH)
+                    guard code == Z_OK || code == Z_STREAM_END else { throw .corrupted("cannot compress blob") }
+                    let n = buffer.count - Int(stream.pointee.avail_out)
+                    if n > 0 { try file.write(buffer.span.extracting(..<n)) }
+                    if code == Z_STREAM_END { return }
+                } while finish || stream.pointee.avail_in != 0
+            }
+        }
+        try push(header)
+        if !prefix.isEmpty { try push(prefix) }
+        if !replacement.isEmpty { try push(replacement) }
+        try push(suffix, finish: true)
+    }
+}

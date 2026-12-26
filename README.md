@@ -1,6 +1,6 @@
 <p align="center">
   <h1 align="center">swift-git</h1>
-  <p align="center">Fast, read-only git in pure Swift, for coding agents and apps that show what changed.</p>
+  <p align="center">Fast local git in pure Swift, for coding agents and apps that show what changed.</p>
 </p>
 
 <p align="center">
@@ -10,10 +10,10 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-green" alt="License"></a>
 </p>
 
-swift-git reads git repositories straight from disk: status, diffs, history, branches and
-revisions. It covers what a coding agent or a change viewer needs to see what happened in a
-repository. It never writes to one and never talks to a remote. There is no libgit2 and no `git`
-binary behind it, and no dependency beyond the system's libz and CryptoKit.
+swift-git reads status, diffs, history, branches and revisions straight from disk. Only an
+explicit [restore](docs/USAGE.md#restore-a-reviewed-change) writes to the repository. Discard
+unstaged edits or unstage a file or a single block. It uses the system’s libz and CryptoKit.
+It runs no git processes and makes no network requests.
 
 ```swift
 import SwiftGit
@@ -41,7 +41,7 @@ print(diff.unifiedText)                           // in `git diff` format, for a
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/aleroot/swift-git", from: "0.1.1"),
+    .package(url: "https://github.com/aleroot/swift-git", from: "0.1.2"),
 ],
 targets: [
     .target(name: "MyApp", dependencies: [
