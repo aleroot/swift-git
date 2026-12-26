@@ -5,8 +5,8 @@
 
 <p align="center">
   <a href="https://github.com/aleroot/swift-git/actions/workflows/ci.yml"><img src="https://github.com/aleroot/swift-git/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <img src="https://img.shields.io/badge/Swift-6.2-F05138?logo=swift&logoColor=white" alt="Swift 6.2">
-  <img src="https://img.shields.io/badge/platforms-macOS%20%7C%20iOS%20%7C%20visionOS-blue" alt="Platforms">
+  <img src="https://img.shields.io/badge/Swift-6.4-F05138?logo=swift&logoColor=white" alt="Swift 6.4">
+  <img src="https://img.shields.io/badge/platform-macOS%2027.3%2B-blue" alt="Platforms">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-green" alt="License"></a>
 </p>
 
@@ -50,7 +50,7 @@ targets: [
 ]
 ```
 
-Requires Swift 6.2 (Xcode 26). Supports macOS 15, iOS 18 and visionOS 2.
+Requires Swift 6.4 (Xcode 27.3) and macOS 27.3 or later.
 
 ## Usage
 

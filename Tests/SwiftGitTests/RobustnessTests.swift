@@ -133,7 +133,7 @@ import zlib
 
             let delta = bytes(Int.random(in: 0...60, using: &generator))
             let base = bytes(Int.random(in: 0...60, using: &generator))
-            _ = delta.withSpan { delta in try? Delta.apply(delta, to: base) }
+            _ = try? Delta.apply(delta.span, to: base)
 
             let stream = bytes(Int.random(in: 0...80, using: &generator))
             stream.withUnsafeBytes { stream in
@@ -145,7 +145,7 @@ import zlib
             for isPathname in [false, true] {
                 for foldsCase in [false, true] {
                     let glob = Glob(pattern, isPathname: isPathname, foldsCase: foldsCase)
-                    _ = text.withSpan { glob.matches($0) }
+                    _ = glob.matches(text.span)
                 }
             }
             _ = IgnoreRule(line: Substring(String(decoding: pattern, as: UTF8.self)), foldsCase: false)

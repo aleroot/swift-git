@@ -81,7 +81,7 @@ struct ObjectHasher: ~Copyable {
     /// Name of an object with the given type and content.
     static func id(of type: ObjectType, content: [UInt8], algorithm: HashAlgorithm) -> ObjectID {
         var hasher = ObjectHasher(type: type, size: content.count, algorithm: algorithm)
-        content.withSpan { hasher.update($0) }
+        hasher.update(content.span)
         return hasher.finalize()
     }
 }

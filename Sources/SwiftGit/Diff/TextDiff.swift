@@ -10,7 +10,7 @@ import Foundation
 enum TextDiff {
     /// Git's heuristic: content with a NUL byte near the start is binary.
     static func isBinary(_ bytes: [UInt8]) -> Bool {
-        bytes.withSpan { $0.extracting(first: 8000).firstIndex(of: 0) != nil }
+        bytes.span.extracting(first: 8000).firstIndex(of: 0) != nil
     }
 
     static func exceedsLineLimit(_ bytes: [UInt8], _ limit: Int) -> Bool {
@@ -39,28 +39,23 @@ enum TextDiff {
         let newMiddle = prefix..<(new.count - suffix)
         guard !oldMiddle.isEmpty || !newMiddle.isEmpty else { return [] }
 
-        var oldLines = LineTable(old, range: oldMiddle, context: context)
-        var newLines = LineTable(new, range: newMiddle, context: context)
+        let oldLines = LineTable(old, range: oldMiddle, context: context)
+        let newLines = LineTable(new, range: newMiddle, context: context)
         let oldCount = oldLines.changeable.count, newCount = newLines.changeable.count
-        // Once the common ends are trimmed, a pure insertion or deletion needs no matching.
-        if oldCount == 0 || newCount == 0 {
-            var builder = HunkBuilder(old: oldLines, new: newLines, context: context)
-            var hunks: [Hunk] = []
+        var hunks: [Hunk] = []
+        var builder = HunkBuilder(old: oldLines, new: newLines, context: context)
+        // No common lines in the middle means one replacement, including pure inserts and deletes.
+        guard let (oldIDs, newIDs) = LineInterner.identifiers(old: oldLines, new: newLines) else {
             builder.add(deletions: 0..<oldCount, additions: 0..<newCount, into: &hunks)
             builder.finish(into: &hunks)
             return hunks
         }
 
-        var interner = LineInterner(capacity: oldCount + newCount)
-        oldLines.intern(with: &interner)
-        newLines.intern(with: &interner)
         let (oldChanged, newChanged) = MyersDiff.changes(
-            old: oldLines.identifiers, new: newLines.identifiers, identifierCount: interner.count)
+            old: oldIDs, new: newIDs, identifierCount: min(oldCount, newCount) + 1)
 
         // Walk both sides in step. A change is a run of deletions followed by a run of
         // additions; changes whose context would touch or overlap share a hunk.
-        var hunks: [Hunk] = []
-        var builder = HunkBuilder(old: oldLines, new: newLines, context: context)
         var oldIndex = 0, newIndex = 0
         while oldIndex < oldCount || newIndex < newCount {
             if (oldIndex < oldCount && oldChanged[oldIndex]) || (newIndex < newCount && newChanged[newIndex]) {
@@ -133,8 +128,6 @@ private struct LineTable {
     private(set) var changeable: Range<Int> = 0..<0
     /// Zero-based number, in the file, of the first line in `starts`.
     private(set) var firstLine = 0
-    /// Interned content of each changeable line.
-    private(set) var identifiers: [UInt32] = []
 
     init(_ bytes: UnsafeRawBufferPointer, range: Range<Int>, context: Int) {
         self.bytes = bytes
@@ -197,12 +190,9 @@ private struct LineTable {
         return position < bytes.count ? count + 1 : count
     }
 
-    mutating func intern(with interner: inout LineInterner) {
-        identifiers.reserveCapacity(changeable.count)
-        for line in changeable {
-            identifiers.append(
-                interner.identifier(of: UnsafeRawBufferPointer(rebasing: bytes[starts[line]..<starts[line + 1]])))
-        }
+    @inline(__always)
+    func line(_ index: Int) -> UnsafeRawBufferPointer {
+        UnsafeRawBufferPointer(rebasing: bytes[starts[index]..<starts[index + 1]])
     }
 
     /// How many lines the table holds.
@@ -219,28 +209,47 @@ private struct LineTable {
     }
 }
 
-/// Gives equal lines equal small numbers, so that the diff compares integers.
-///
-/// An open-addressing table keyed by a word-at-a-time hash of the line. It keeps pointers to the
-/// lines, whose bytes have to outlive it.
-private struct LineInterner: ~Copyable {
-    private struct Slot {
-        var start: UnsafeRawPointer?
-        /// Negative while the slot is free.
-        var length: Int
-        var hash: UInt32
-        var identifier: UInt32
+/// Index only the smaller middle. Its first occurrence of each line gives the line
+/// its one-based ID. A line missing from that side can never match, so all misses
+/// share ID zero. Even when sliding a run, Myers only compares with unchanged lines.
+private enum LineInterner {
+    static func identifiers(old: LineTable, new: LineTable) -> ([UInt32], [UInt32])? {
+        guard !old.changeable.isEmpty, !new.changeable.isEmpty else { return nil }
+        if old.changeable.count <= new.changeable.count {
+            return match(index: old, against: new)
+        }
+        guard let (newIDs, oldIDs) = match(index: new, against: old) else { return nil }
+        return (oldIDs, newIDs)
     }
 
-    private var slots: OwnedBuffer<Slot>
-    private let mask: Int
-    private(set) var count = 0
-
-    init(capacity: Int) {
+    private static func match(index: LineTable, against other: LineTable) -> ([UInt32], [UInt32])? {
         var size = 16
-        while size < capacity * 2 { size <<= 1 }
-        mask = size - 1
-        slots = OwnedBuffer(repeating: Slot(start: nil, length: -1, hash: 0, identifier: 0), count: size)
+        while size < index.changeable.count * 2 { size <<= 1 }
+        let mask = size - 1
+        var slots = UniqueArray<UInt32>(repeating: 0, count: size)
+
+        func identifiers(_ table: LineTable, inserting: Bool) -> [UInt32] {
+            var result: [UInt32] = []
+            result.reserveCapacity(table.changeable.count)
+            for position in table.changeable {
+                let line = table.line(position)
+                var slot = Int(truncatingIfNeeded: hash(line)) & mask
+                while slots[slot] != 0 {
+                    let known = index.line(index.changeable.lowerBound + Int(slots[slot]) - 1)
+                    if known.count == line.count, memcmp(known.baseAddress, line.baseAddress, line.count) == 0 {
+                        break
+                    }
+                    slot = (slot + 1) & mask
+                }
+                if inserting, slots[slot] == 0 { slots[slot] = UInt32(result.count + 1) }
+                result.append(slots[slot])
+            }
+            return result
+        }
+        let first = identifiers(index, inserting: true)
+        let second = identifiers(other, inserting: false)
+        guard second.contains(where: { $0 != 0 }) else { return nil }
+        return (first, second)
     }
 
     @inline(__always)
@@ -261,21 +270,6 @@ private struct LineInterner: ~Copyable {
         return hash ^ (hash >> 29)
     }
 
-    mutating func identifier(of line: UnsafeRawBufferPointer) -> UInt32 {
-        let hash = UInt32(truncatingIfNeeded: Self.hash(line))
-        var slot = Int(truncatingIfNeeded: hash) & mask
-        while true {
-            let known = slots[slot]
-            if known.length < 0 { break }
-            if known.hash == hash, known.length == line.count, memcmp(known.start, line.baseAddress, line.count) == 0 {
-                return known.identifier
-            }
-            slot = (slot + 1) & mask
-        }
-        slots[slot] = Slot(start: line.baseAddress, length: line.count, hash: hash, identifier: UInt32(count))
-        count += 1
-        return UInt32(count - 1)
-    }
 }
 
 /// Collects changes into hunks, adding the unchanged lines around them.

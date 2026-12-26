@@ -93,12 +93,12 @@ struct WorkingTreeFilter: Sendable {
                 { chunk in
                     converted.removeAll(keepingCapacity: true)
                     normalizer.append(chunk, to: &converted)
-                    converted.withSpan { hasher.update($0) }
+                    hasher.update(converted.span)
                 })
         else { return nil }
         converted.removeAll(keepingCapacity: true)
         normalizer.finish(into: &converted)
-        converted.withSpan { hasher.update($0) }
+        hasher.update(converted.span)
         return hasher.finalize()
     }
 
@@ -131,7 +131,7 @@ struct WorkingTreeFilter: Sendable {
             var normalizer = LineEndingNormalizer()
             var converted: [UInt8] = []
             converted.reserveCapacity(bytes.count)
-            bytes.withSpan { normalizer.append($0, to: &converted) }
+            normalizer.append(bytes.span, to: &converted)
             normalizer.finish(into: &converted)
             return converted
         }

@@ -471,11 +471,9 @@ enum Delta {
         let (baseSize, resultSize, start) = try sizes(in: delta)
         guard baseSize == base.count else { throw GitError.corrupted("delta base size mismatch") }
         guard resultSize <= Inflater.maximumSize else { throw GitError.corrupted("implausible delta result size") }
-        return try base.withSpan { (base) throws(GitError) in
-            try [UInt8](capacity: resultSize) { (output) throws(GitError) in
-                try run(delta, from: start, base: base, into: output)
-                return resultSize
-            }
+        return try [UInt8](capacity: resultSize) { (output) throws(GitError) in
+            try run(delta, from: start, base: base.span, into: output)
+            return resultSize
         }
     }
 

@@ -57,11 +57,11 @@ struct IgnoreRule: Sendable {
         let subject = isAnchored ? path : name
         switch shape {
         case .literal:
-            return pattern.withSpan { ASCII.equal(subject, $0, foldingCase: foldsCase) }
+            return ASCII.equal(subject, pattern.span, foldingCase: foldsCase)
         case .suffix:
             guard subject.count >= pattern.count - 1 else { return false }
             let tail = subject.extracting((subject.count - pattern.count + 1)...)
-            return pattern.withSpan { ASCII.equal(tail, $0.extracting(1...), foldingCase: foldsCase) }
+            return ASCII.equal(tail, pattern.span.extracting(1...), foldingCase: foldsCase)
         case .glob(let glob):
             return glob.matches(subject)
         }

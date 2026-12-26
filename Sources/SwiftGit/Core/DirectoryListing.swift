@@ -102,11 +102,6 @@ final class DirectoryListing {
 
     // MARK: Bulk reading
 
-    /// The object types `ATTR_CMN_OBJTYPE` reports (`enum vtype`, which the iOS SDK does not declare).
-    private static let regularFile: UInt32 = 1
-    private static let directory: UInt32 = 2
-    private static let symbolicLink: UInt32 = 5
-
     /// Reads every entry with `getattrlistbulk`. Returns `false` when the file system does
     /// not offer the call or the answer cannot be trusted.
     private func readBulk(_ descriptor: borrowing FileDescriptor) -> Bool {
@@ -171,15 +166,15 @@ final class DirectoryListing {
                 let kind: FileSystem.Kind
                 var size: Int64 = 0
                 switch type {
-                case Self.regularFile:
+                case VREG.rawValue:
                     guard returned.fileattr & attrgroup_t(ATTR_FILE_DATALENGTH) != 0 else {
                         if let status = fstatat(descriptor.rawValue, name) { append(name: name, status: status) }
                         continue
                     }
                     kind = .file
                     size = field.loadUnaligned(as: Int64.self)
-                case Self.directory: kind = .directory
-                case Self.symbolicLink:
+                case VDIR.rawValue: kind = .directory
+                case VLNK.rawValue:
                     // The length of a link's target is not among the bulk attributes of every
                     // file system; git compares it, so it is asked for.
                     if let status = fstatat(descriptor.rawValue, name) { append(name: name, status: status) }

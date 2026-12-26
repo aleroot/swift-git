@@ -51,14 +51,6 @@ extension UnsafeBufferPointer where Element == UInt8 {
 }
 
 extension Array where Element == UInt8 {
-    /// Lends the bytes to `body`. (`Array.span` needs a newer system than the library does.)
-    @inline(__always)
-    func withSpan<Result, Failure: Error>(
-        _ body: (Span<UInt8>) throws(Failure) -> Result
-    ) throws(Failure) -> Result {
-        try withUnsafeBufferPointer { (buffer) throws(Failure) in try body(buffer.span) }
-    }
-
     /// Up to `capacity` bytes that `fill` writes into the array's own storage; it returns how many.
     init(
         capacity: Int, filledBy fill: (UnsafeMutableRawBufferPointer) throws(GitError) -> Int

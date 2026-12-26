@@ -14,7 +14,7 @@ struct TextStatistics {
     init() {}
 
     init(_ bytes: [UInt8]) {
-        bytes.withSpan { add($0) }
+        add(bytes.span)
     }
 
     mutating func add(_ bytes: Span<UInt8>) {

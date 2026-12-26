@@ -314,7 +314,7 @@ private struct Walk {
 
         var policy = directory.untracked
         var matcher = directory.matcher
-        let gitEntry = Self.gitName.withSpan { worker.names.find($0, foldingCase: false) { listing.name($0) } }
+        let gitEntry = worker.names.find(Self.gitName.span, foldingCase: false) { listing.name($0) }
         if let gitEntry { worker.claims[gitEntry] = .tracked }
         // A repository of its own, unless git tracks files in the directory (then it is an
         // ordinary directory to git). Nothing inside it is an untracked file of this one: it is
@@ -335,9 +335,7 @@ private struct Walk {
         }
         if policy != .hidden {
             let base = directory.path.isEmpty ? "" : directory.path + "/"
-            if let ignoreEntry = Self.ignoreName.withSpan({
-                worker.names.find($0, foldingCase: false) { listing.name($0) }
-            }),
+            if let ignoreEntry = worker.names.find(Self.ignoreName.span, foldingCase: false, name: listing.name),
                 listing[ignoreEntry].status.kind == .file
             {
                 matcher = matcher.adding(
@@ -473,7 +471,7 @@ private struct Walk {
         }
         worker.pathBuffer.append(contentsOf: name)
         let isDirectory = status.kind == .directory
-        guard !worker.pathBuffer.withSpan({ matcher.isIgnored($0, isDirectory: isDirectory) }) else { return }
+        guard !matcher.isIgnored(worker.pathBuffer.span, isDirectory: isDirectory) else { return }
 
         let path = String(decoding: worker.pathBuffer, as: UTF8.self)
         if isDirectory {

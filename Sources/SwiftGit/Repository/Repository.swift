@@ -1,6 +1,10 @@
 import Foundation
 import Synchronization
 
+#if !os(macOS)
+    #error("SwiftGit requires macOS 27.3 or later")
+#endif
+
 /// A read-only view of a git repository.
 ///
 /// Open one per repository and keep it. Every call reads the current references, index and

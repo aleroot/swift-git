@@ -278,7 +278,8 @@ struct RenameDetector: Sendable {
             UInt64((first &+ second &* 0x61) % hashCount) << 32 | UInt64(length)
         }
 
-        bytes.withSpan { buffer in
+        do {
+            let buffer = bytes.span
             var index = 0
             while index < buffer.count {
                 let byte = buffer[index]

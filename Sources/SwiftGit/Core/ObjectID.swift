@@ -61,7 +61,7 @@ public struct ObjectID: Sendable, CustomStringConvertible {
     public init?<Hex: Collection>(hexBytes: Hex) where Hex.Element == UInt8 {
         let id =
             hexBytes.withContiguousStorageIfAvailable { ObjectID(hex: $0.span) }
-            ?? Array(hexBytes).withSpan { ObjectID(hex: $0) }
+            ?? ObjectID(hex: Array(hexBytes).span)
         guard let id else { return nil }
         self = id
     }

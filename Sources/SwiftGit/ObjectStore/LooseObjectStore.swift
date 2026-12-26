@@ -21,7 +21,7 @@ struct LooseObjectStore: ObjectStore {
             }
             // DEFLATE cannot expand its input more than about a thousandfold: a size beyond
             // that is not one this file can hold, and is not allocated.
-            guard let (header, contentStart) = start.withSpan(Self.parseHeader), header.size <= Inflater.maximumSize,
+            guard let (header, contentStart) = Self.parseHeader(start.span), header.size <= Inflater.maximumSize,
                 header.size / 1032 <= source.count
             else { throw GitError.corrupted("malformed loose object \(id.hex)") }
             let data = try [UInt8](capacity: header.size + 1) { (output) throws(GitError) in
@@ -44,7 +44,7 @@ struct LooseObjectStore: ObjectStore {
                 try Inflater.inflatePrefix(UnsafeRawBufferPointer(source), into: buffer)
             }
         }
-        guard let (header, _) = start.withSpan(Self.parseHeader) else {
+        guard let (header, _) = Self.parseHeader(start.span) else {
             throw GitError.corrupted("malformed loose object \(id.hex)")
         }
         return header

@@ -11,22 +11,16 @@ concurrency:
 
 jobs:
   test:
-    name: Build & test (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-15, macos-26]
-    runs-on: ${{ matrix.os }}
+    name: macOS 27
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
     steps:
       - uses: actions/checkout@v4
 
-      # The oldest system and the oldest compiler the package supports.
-      - name: Select Xcode
-        if: matrix.os == 'macos-15'
-        run: sudo xcode-select -s /Applications/Xcode_26.0.1.app
-
       - name: Toolchain and runtime
         run: |
+          xcodebuild -version
           swift --version
           git --version
           sw_vers
@@ -66,30 +60,9 @@ jobs:
       - name: Address sanitizer
         run: swift test --sanitize=address
 
-  docs:
-    name: Documentation
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v4
-      - name: Select Xcode
-        run: sudo xcode-select -s /Applications/Xcode_26.0.1.app
       # The DocC plugin is appended to the checkout instead of the manifest, so that it never
       # appears in the dependency graph of an app.
       - name: Check the DocC catalog (warnings are errors)
         run: |
           printf '\npackage.dependencies.append(\n    .package(url: "https://github.com/swiftlang/swift-docc-plugin", from: "1.0.0")\n)\n' >> Package.swift
           swift package plugin generate-documentation --target SwiftGit --warnings-as-errors --analyze
-
-  ios:
-    name: Build (iOS)
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v4
-      - name: Select Xcode
-        run: sudo xcode-select -s /Applications/Xcode_26.0.1.app
-      - name: Cross-compile for the iOS 18 simulator (deployment floor)
-        run: |
-          swift build --target SwiftGit \
-            --sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" \
-            --triple arm64-apple-ios18.0-simulator \
-            -Xswiftc -warnings-as-errors

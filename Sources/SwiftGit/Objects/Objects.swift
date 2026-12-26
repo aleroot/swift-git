@@ -20,17 +20,15 @@ public struct Commit: Sendable, Hashable, Identifiable {
         var author: Signature?
         var committer: Signature?
 
-        let messageStart = data.withSpan { bytes in
-            ObjectHeaders.scan(bytes) { key, value, _ in
-                if key.equals("tree") {
-                    tree = ObjectID(hex: value)
-                } else if key.equals("parent") {
-                    if let parent = ObjectID(hex: value) { parents.append(parent) }
-                } else if key.equals("author") {
-                    author = Signature(parsing: value)
-                } else if key.equals("committer") {
-                    committer = Signature(parsing: value)
-                }
+        let messageStart = ObjectHeaders.scan(data.span) { key, value, _ in
+            if key.equals("tree") {
+                tree = ObjectID(hex: value)
+            } else if key.equals("parent") {
+                if let parent = ObjectID(hex: value) { parents.append(parent) }
+            } else if key.equals("author") {
+                author = Signature(parsing: value)
+            } else if key.equals("committer") {
+                committer = Signature(parsing: value)
             }
         }
         guard let tree, let author, let committer else {
@@ -75,16 +73,14 @@ struct CommitNode: Sendable {
         var tree: ObjectID?
         var parents: [ObjectID] = []
         var time: Int64?
-        data.withSpan { bytes in
-            _ = ObjectHeaders.scan(bytes) { key, value, end in
-                if key.equals("tree") {
-                    tree = ObjectID(hex: value)
-                } else if key.equals("parent") {
-                    if let parent = ObjectID(hex: value) { parents.append(parent) }
-                } else if key.equals("committer"), isComplete || end < data.count {
-                    // (A line that reaches the end of a prefix may have been cut short.)
-                    time = Signature.timestamp(in: value)
-                }
+        _ = ObjectHeaders.scan(data.span) { key, value, end in
+            if key.equals("tree") {
+                tree = ObjectID(hex: value)
+            } else if key.equals("parent") {
+                if let parent = ObjectID(hex: value) { parents.append(parent) }
+            } else if key.equals("committer"), isComplete || end < data.count {
+                // (A line that reaches the end of a prefix may have been cut short.)
+                time = Signature.timestamp(in: value)
             }
         }
         guard let tree, let time = time ?? (isComplete ? 0 : nil) else { return nil }
@@ -224,17 +220,15 @@ public struct Tag: Sendable, Hashable, Identifiable {
         var name = ""
         var tagger: Signature?
 
-        let messageStart = data.withSpan { bytes in
-            ObjectHeaders.scan(bytes) { key, value, _ in
-                if key.equals("object") {
-                    target = ObjectID(hex: value)
-                } else if key.equals("type") {
-                    type = ObjectType(name: value)
-                } else if key.equals("tag") {
-                    name = value.text
-                } else if key.equals("tagger") {
-                    tagger = Signature(parsing: value)
-                }
+        let messageStart = ObjectHeaders.scan(data.span) { key, value, _ in
+            if key.equals("object") {
+                target = ObjectID(hex: value)
+            } else if key.equals("type") {
+                type = ObjectType(name: value)
+            } else if key.equals("tag") {
+                name = value.text
+            } else if key.equals("tagger") {
+                tagger = Signature(parsing: value)
             }
         }
         guard let target, let type else { throw GitError.corrupted("malformed tag \(id)") }

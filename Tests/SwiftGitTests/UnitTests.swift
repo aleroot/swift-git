@@ -91,6 +91,17 @@ private func apply(_ hunks: [Hunk], to old: String) -> String {
         #expect(additions == ["", "func b() {", "    two()", "}"])
     }
 
+    @Test func matchesRepeatedLinesOnEitherSideOfAnAsymmetricEdit() {
+        let short = "prefix\nx\nkeep\nx\ny\nsuffix\n"
+        let long = "prefix\na\nb\nkeep\nx\nc\nd\ne\nsuffix\n"
+        for (old, new) in [(short, long), (long, short)] {
+            let result = hunks(old, new, context: 0)
+            #expect(result.count == 2)
+            #expect(apply(result, to: old) == new)
+            #expect(!result.flatMap(\.lines).contains { $0.text == "keep" })
+        }
+    }
+
     @Test func randomEditsRoundTrip() {
         var generator = SeededGenerator(state: 42)
         for round in 0..<300 {

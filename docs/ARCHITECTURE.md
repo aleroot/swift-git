@@ -131,11 +131,15 @@ above the path costs one lookup of the root tree.
 ## Diff
 
 `TextDiff` first sets aside the lines both versions start and end with, by comparing bytes eight
-at a time. Only the middle is split into lines and interned (an open-addressing table over a
-word-at-a-time hash), and the line numbers of the rest are counted, not stored. `MyersDiff` is
-Myers' algorithm in linear space over those integers, in plain memory; lines that occur on one
-side only are set aside before it runs, and past a search depth of 256 it takes the split that
-reaches furthest instead of the optimal one. Text is decoded only for the lines of a hunk.
+at a time. A pure insertion or deletion needs no matching. For other edits, the smaller
+remaining sequence gets an open-addressing table in a noncopyable `UniqueArray<UInt32>`.
+Each occupied slot holds the first occurrence of a line as a one-based position. A lookup
+checks the original bytes for equality. Lines exclusive to the other side get ID zero and
+can never match. When no lines match, the whole middle is one replacement.
+
+`MyersDiff` works in linear space over those integers. It sets aside lines that occur on only
+one side and, past a search depth of at least 256, takes the split that reaches furthest.
+Only lines that appear in a hunk are decoded.
 
 `RenameDetector` works in git's three steps and scores on git's scale, which is what makes its
 pairs and percentages agree with `git diff -M`. Fingerprinting the files and scoring every added
@@ -181,11 +185,12 @@ A repository is input from elsewhere, and most of it is read in place. The rules
 safe are enforced by types where Swift allows it:
 
 - **One owner.** Memory and files that need releasing belong to types that cannot be copied:
-  `OwnedBuffer`, `FileDescriptor`, `Inflater`, and `MyersDiff` and `LineInterner` built on them.
+  `OwnedBuffer`, `FileDescriptor`, `Inflater`, `MyersDiff` and the line index’s `UniqueArray`.
   They release what they own when they go out of scope, on error paths too. `Digest` cannot be
   copied either, and `finalize` consumes it.
 - **Borrowed views.** A function that only looks at bytes takes a `Span<UInt8>`, which the compiler
-  keeps from outliving the bytes, and which checks its bounds in optimised builds.
+  keeps from outliving the bytes, and which checks its bounds in optimised builds. Arrays lend
+  their bytes through `Array.span` without copying them.
 - **Checked files.** `MappedFile` hands out integers, IDs and ranges, never its address, and
   refuses to read outside the file. Parsers still validate what a file claims and throw: the check
   turns a case they missed into a stop instead of a read of foreign memory.
@@ -197,8 +202,6 @@ view to its source with the experimental `Lifetimes` feature. `Parallel` lets it
 one array, each its own element. And the search loops of `MyersDiff` skip bounds checks in
 optimised builds, which takes 4% off the CPU time of a diff across 5,000 commits; debug builds
 check them.
-
-`Array.span` and `InlineArray` would need macOS 26; everything used here works back to macOS 15.
 
 ## What is checked, and how
 

@@ -279,7 +279,7 @@ private struct PathLookup {
                 found = remembered
             } else {
                 let data = try objects.object(tree, as: .tree).data
-                found = component.withSpan { TreeCursor.entry(named: $0, in: data, hashLength: hashLength) }
+                found = TreeCursor.entry(named: component.span, in: data, hashLength: hashLength)
                     .map { Entry(id: $0.id, mode: $0.mode) }
                 if known[depth].count >= Self.capacity { known[depth].removeAll(keepingCapacity: true) }
                 known[depth][tree] = .some(found)

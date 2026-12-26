@@ -187,6 +187,24 @@ added 662,256 bytes at `-O` and 532,352 bytes at `-Osize` compared with the same
 client without Git calls. App linking, UI retention and concurrent model inference were
 outside these measurements.
 
+### Swift 6.4 line index on macOS 27.3
+
+The same standalone client compared commit `6697e5f` with the smaller-side line index
+on this M1. Each row rewrites a tracked file of 100,000 lines. Line `i` changes from
+`a<i>\n` to `b<i>\n`, using either the decimal index or the index modulo ten. All
+deletions and additions are returned. These are medians over five launches per build,
+alternating order, with 11 calls per launch.
+
+| Input | Previous peak | New peak | Previous diff | New diff |
+|---|---:|---:|---:|---:|
+| Distinct lines | 30.63 MiB | 18.69 MiB | 10.46 ms | 9.05 ms |
+| Ten repeating lines | 29.20 MiB | 17.27 MiB | 7.17 ms | 5.88 ms |
+
+The 40-edit clone remained close to the earlier results. The release working-tree
+benchmark measured 2.40 ms for repeated status and 2.45 ms for a tracked diff against
+HEAD with unified text. The standalone client peaked at 6.00 MiB after diff, up from
+5.91 MiB. Stripped executable size was unchanged at `-O` and 16 bytes smaller at `-Osize`.
+
 ## Reproducing
 
 ```bash

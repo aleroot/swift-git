@@ -54,7 +54,7 @@ import Testing
 
     @Test func deltasFillTheirResultExactly() throws {
         func apply(_ delta: [UInt8]) throws -> [UInt8] {
-            try delta.withSpan { (delta) throws(GitError) in try Delta.apply(delta, to: Array("base".utf8)) }
+            try Delta.apply(delta.span, to: Array("base".utf8))
         }
         // Sizes 4 and 6: copy 2 bytes from offset 1, then insert 4.
         #expect(try apply([4, 6, 0x91, 1, 2, 4] + Array("wxyz".utf8)) == Array("aswxyz".utf8))

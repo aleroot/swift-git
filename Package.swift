@@ -1,25 +1,23 @@
-// swift-tools-version: 6.2
+// swift-tools-version: 6.4
 
 import PackageDescription
 
 let package = Package(
     name: "swift-git",
     platforms: [
-        .macOS(.v15),
-        .iOS(.v18),
-        .visionOS(.v2),
+        .macOS("27.3")
     ],
     products: [
-        .library(name: "SwiftGit", targets: ["SwiftGit"]),
+        .library(name: "SwiftGit", targets: ["SwiftGit"])
     ],
     targets: [
         .target(
             name: "SwiftGit",
             swiftSettings: [
-                .enableUpcomingFeature("ExistentialAny"),
+                .enableUpcomingFeature("ExistentialAny")
             ],
             linkerSettings: [
-                .linkedLibrary("z"),
+                .linkedLibrary("z")
             ]
         ),
         .testTarget(
