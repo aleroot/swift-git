@@ -205,6 +205,36 @@ benchmark measured 2.40 ms for repeated status and 2.45 ms for a tracked diff ag
 HEAD with unified text. The standalone client peaked at 6.00 MiB after diff, up from
 5.91 MiB. Stripped executable size was unchanged at `-O` and 16 bytes smaller at `-Osize`.
 
+### Editor saves and expanded files
+
+On the same M1 and 40-edit clone, a separate release client measured 33 calls per
+launch with the repository kept open. These are medians of seven launch medians,
+alternating builds. The starting point was `d4be5e7`. The clone's index was refreshed
+after checkout so that unchanged files predated the index timestamp.
+
+| UI operation | Previous flow | New flow |
+|---|---:|---:|
+| Recheck one tracked file and load its patch after each atomic save | 1.437 ms | 0.301 ms |
+| Load eight patches from the current list | 1.020 ms | 0.381 ms |
+| Load 40 patches from the current list | 4.799 ms | 0.713 ms |
+| Full status including untracked files | 2.438 ms | 2.369 ms |
+
+The save measurement excludes writing the file. It compares a tracked-only unstaged
+scan followed by selection with `unstagedChanges(forTrackedPaths:)`. Both then request
+the patch. For expanded files, the previous loop called `patch(for:)` per row. The new
+one calls `diff(for:)` once and reads structured patches. Separate calls now rehash
+loaded working-tree bytes to account for intervening saves. Eight separate calls took
+1.111 ms in the new build.
+
+In a stripped `-Osize` client, switching to these two APIs added 640 bytes. Over five
+launches, median whole-process peak footprint through status and 33 iterations of a
+single-file recheck, one patch and eight visible patches fell from 5.08 to 4.66 MiB.
+This memory test kept file contents fixed and excluded UI rendering.
+
+For a read-only comparison on a repository with modified tracked files, use
+`RUN_BENCHMARKS=1 SWIFTGIT_BENCH_REPO=/path/to/repository swift test -c release --filter RepositoryBenchmarks.changeViewer`.
+It measures the recheck and patch operations separately without saving files.
+
 ## Reproducing
 
 ```bash

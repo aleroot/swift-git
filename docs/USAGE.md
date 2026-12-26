@@ -22,6 +22,26 @@ A call made outside any task runs to the end. Quick lookups (`head`, `branches`,
 not check: they take microseconds to a few milliseconds. Reading a blob larger than 16 MiB stops
 between pieces.
 
+## Editor saves and visible patches
+
+Keep the current list from `status()` or `changes(.workingTree())`. Load several expanded
+rows with `diff(for:options:)` to share configuration, attribute lookups and one byte budget.
+Use the UI's order so the most important patches get the budget first.
+
+```swift
+let changes = try repository.changes(.workingTree())
+let visible = Array(changes.prefix(8))
+let preview = try repository.diff(for: visible)
+```
+
+After a save to a known tracked path, recheck just its unstaged side with
+`try repository.unstagedChanges(forTrackedPaths: [path])`. Remove that unstaged entry
+when the result is empty. This reads the index each time and checks exact paths on disk,
+so group related saves in one call. It does not expand directories or discover untracked
+files. Run a full refresh when paths are created or renamed, staging or HEAD changes,
+ignore rules or attributes change, or a watcher misses events. Refresh combined
+HEAD-to-disk changes with `changes(.workingTree())` to include staged edits.
+
 ## Memory
 
 For a change viewer, keep one repository open and refresh the list with `status()` on a

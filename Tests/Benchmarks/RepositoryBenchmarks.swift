@@ -66,6 +66,34 @@ struct RepositoryBenchmarks {
         print(String(format: "  peak footprint: %.1f MiB", Double(Benchmark.peakFootprint) / 1_048_576))
     }
 
+    /// Reuse an existing list when files expand or an editor reports a save.
+    @Test("Change viewer")
+    func changeViewer() throws {
+        var options = DiffOptions()
+        options.includeUntracked = false
+        let rows = try repository.changes(.unstaged, options: options)
+        guard let file = rows.first(where: { $0.kind == .modified && $0.new?.mode.kind == .blob }) else { return }
+        let visible = Array(rows.prefix(8))
+        let paths = [file.path]
+        #expect(try repository.unstagedChanges(forTrackedPaths: paths) == [file])
+        var batch = DiffOptions()
+        batch.maximumFileSize = 512 * 1024
+        batch.maximumFileLines = 10_000
+        let expected = try visible.map { try repository.patch(for: $0, options: batch) }
+        #expect(try repository.diff(for: visible, options: batch).patches == expected)
+
+        let scan = try Benchmark.median {
+            _ = try repository.changes(.unstaged, options: options).first { $0.path == file.path }
+        }
+        let selected = try Benchmark.median { _ = try repository.unstagedChanges(forTrackedPaths: paths) }
+        let serial = try Benchmark.median {
+            _ = try visible.map { try repository.patch(for: $0, options: batch) }
+        }
+        let together = try Benchmark.median { _ = try repository.diff(for: visible, options: batch) }
+        print(String(format: "Recheck tracked path: full %.3f ms, targeted %.3f ms", scan, selected))
+        print(String(format: "Load %d patches: serial %.3f ms, batch %.3f ms", visible.count, serial, together))
+    }
+
     /// No limit on the result: git is timed producing all of it.
     private var whole: DiffOptions {
         var options = DiffOptions()

@@ -57,32 +57,68 @@ extension Repository {
         }
     }
 
+    /// Recheck specific tracked files after a save, without listing the working tree.
+    /// Supply exact repository-relative index paths. Directories are not expanded. Repeated
+    /// paths count once. Untracked and unchanged files are absent. Results are in path order.
+    /// Use `status()` to discover new files, renames, staged edits and changes elsewhere.
+    public func unstagedChanges(forTrackedPaths paths: [String]) throws(GitError) -> [FileChange] {
+        try Cancellation.run { () throws(GitError) -> [FileChange] in
+            guard !paths.isEmpty else { return [] }
+            let index = try readIndex()
+            var options = DiffOptions()
+            options.includeUntracked = false
+            let scan = try scanner(options).changes(in: index, trackedPaths: paths)
+            return filterSubmodules(Self.changes(scan, in: index))
+        }
+    }
+
+    /// One set of filesystem lookups for the visible patches. Changes supplied by a
+    /// caller may predate another save, so refresh IDs from the bytes used for those hunks.
+    private struct PatchContext: Sendable {
+        let loader: ContentLoader
+        let prefixes: ObjectDatabase.PrefixLookup
+        let refreshIDs: Bool
+
+        init(_ repository: Repository, refreshIDs: Bool) {
+            loader = repository.contentLoader()
+            prefixes = repository.objects.prefixLookup()
+            self.refreshIDs = refreshIDs
+        }
+    }
+
     /// The line-level diff of one changed file.
     public func patch(for change: FileChange, options: DiffOptions = DiffOptions()) throws(GitError) -> FilePatch {
         try Cancellation.run { () throws(GitError) -> FilePatch in
             var single = options
             single.maximumDiffSize = .max
-            return try patch(for: change, options: single, loader: contentLoader())
+            return try patch(for: change, options: single, context: PatchContext(self, refreshIDs: true))
         }
     }
 
     private func patch(
-        for change: FileChange, options: DiffOptions, loader: ContentLoader
+        for change: FileChange, options: DiffOptions, context: PatchContext
     ) throws(GitError) -> FilePatch {
+        var patch: FilePatch
         do throws(GitError) {
-            return try readPatch(for: change, options: options, loader: loader)
+            patch = try readPatch(for: change, options: options, context: context)
         } catch {
             // One file that may not be read does not take the others with it.
             guard change.new?.source == .workingTree, error.isAccessDenied, case .io(let path, _) = error,
                 let root = layout.workingDirectory, path == FileSystem.join(root, change.path)
             else { throw error }
-            return abbreviated(FilePatch(change: change, hunks: [], isBinary: true, omission: .unreadable))
+            patch = FilePatch(change: change, hunks: [], isBinary: true, omission: .unreadable)
         }
+        guard patch.omission != .diffTooLarge else { return patch }
+        let zero = ObjectID(zeroOfByteCount: objectFormat.byteCount)
+        patch.oldAbbreviation = abbreviation(of: patch.change.old.map(\.id) ?? zero, in: context.prefixes)
+        patch.newAbbreviation = abbreviation(of: patch.change.new.map(\.id) ?? zero, in: context.prefixes)
+        return patch
     }
 
     private func readPatch(
-        for change: FileChange, options: DiffOptions, loader: ContentLoader
+        for change: FileChange, options: DiffOptions, context: PatchContext
     ) throws(GitError) -> FilePatch {
+        let loader = context.loader
         let oldPath = change.oldPath ?? change.path
         // Content that will not be diffed line by line is never loaded. Like git, the `diff`
         // attribute is for files: a symlink's target is always compared as text.
@@ -90,10 +126,9 @@ extension Repository {
         let isDiffable = isFile ? loader.isDiffable(change.path) : nil
         let size = try max(loader.size(of: change.old, at: oldPath), loader.size(of: change.new, at: change.path))
         guard isDiffable != false, size <= options.maximumFileSize else {
-            return abbreviated(
-                FilePatch(
-                    change: try identified(change, content: nil), hunks: [], isBinary: true,
-                    omission: isDiffable == false ? nil : .fileTooLarge))
+            return FilePatch(
+                change: try identified(change, content: nil), hunks: [], isBinary: true,
+                omission: isDiffable == false ? nil : .fileTooLarge)
         }
 
         let old = try loader.bytes(of: change.old, at: oldPath)
@@ -104,10 +139,9 @@ extension Repository {
             if TextDiff.exceedsLineLimit(old, options.maximumFileLines)
                 || TextDiff.exceedsLineLimit(new, options.maximumFileLines)
             {
-                return abbreviated(
-                    FilePatch(
-                        change: try identified(change, content: new), hunks: [], isBinary: true, omission: .fileTooLarge
-                    ))
+                return FilePatch(
+                    change: try identified(change, content: new, refresh: context.refreshIDs), hunks: [],
+                    isBinary: true, omission: .fileTooLarge)
             }
             // Every byte of a one-sided change appears in its hunk. UTF-8 repair and
             // a missing final newline can only increase the charged size.
@@ -117,7 +151,7 @@ extension Repository {
                 return FilePatch(change: change, hunks: [], isBinary: true, omission: .diffTooLarge)
             }
         }
-        let change = try identified(change, content: new)
+        let change = try identified(change, content: new, refresh: context.refreshIDs)
         if let oldKind = change.old?.mode.kind, let newKind = change.new?.mode.kind, oldKind != newKind {
             // A file that changed type is replaced wholesale, never line-matched, and each side
             // is text or not by itself: a binary file can turn into a symlink.
@@ -133,39 +167,34 @@ extension Repository {
                 isBinary: oldIsBinary || newIsBinary)
             patch.oldSideIsBinary = oldIsBinary
             patch.newSideIsBinary = newIsBinary
-            return abbreviated(patch)
+            return patch
         }
         let hunks = isBinary ? [] : TextDiff.hunks(old: old, new: new, context: options.contextLines)
-        return abbreviated(FilePatch(change: change, hunks: hunks, isBinary: isBinary))
-    }
-
-    /// Gives the patch's `index` line names no other object in the repository starts with.
-    private func abbreviated(_ patch: FilePatch) -> FilePatch {
-        var patch = patch
-        let byteCount = objectFormat.byteCount
-        patch.oldAbbreviation = abbreviation(of: patch.change.old.map(\.id) ?? ObjectID(zeroOfByteCount: byteCount))
-        patch.newAbbreviation = abbreviation(of: patch.change.new.map(\.id) ?? ObjectID(zeroOfByteCount: byteCount))
-        return patch
+        return FilePatch(change: change, hunks: hunks, isBinary: isBinary)
     }
 
     /// The shortest prefix of `id`, seven characters at least, that names no other object,
     /// like git's `--abbrev=7`. `nil` for a version that was never hashed.
-    func abbreviation(of id: ObjectID?) -> String? {
+    private func abbreviation(of id: ObjectID?, in prefixes: ObjectDatabase.PrefixLookup) -> String? {
         guard let id else { return nil }
         let hex = id.hex
         var length = 7
         while length < hex.count, let prefix = ObjectIDPrefix(String(hex.prefix(length))),
-            (try? objects.ids(matching: prefix))?.contains(where: { $0 != id }) == true
+            (try? prefixes.ids(matching: prefix))?.contains(where: { $0 != id }) == true
         {
             length += 1
         }
         return String(hex.prefix(length))
     }
 
-    /// Gives a working tree file that was never hashed (an untracked one) its ID.
+    /// Fills in an untracked file’s ID or refreshes one from a previous scan.
     /// - Parameter content: the file as git would store it, when already loaded.
-    private func identified(_ change: FileChange, content: [UInt8]?) throws(GitError) -> FileChange {
-        guard let version = change.new, version.id == nil, version.mode.kind != .gitlink else { return change }
+    private func identified(
+        _ change: FileChange, content: [UInt8]?, refresh: Bool = false
+    ) throws(GitError) -> FileChange {
+        guard let version = change.new, version.source == .workingTree, version.mode.kind != .gitlink,
+            refresh || version.id == nil
+        else { return change }
         var id: ObjectID?
         if let content {
             id = ObjectHasher.id(of: .blob, content: content, algorithm: objectFormat)
@@ -181,30 +210,43 @@ extension Repository {
     /// cores at once.
     public func diff(_ target: DiffTarget, options: DiffOptions = DiffOptions()) throws(GitError) -> Diff {
         try Cancellation.run { () throws(GitError) -> Diff in
-            let changes = try changes(target, options: options)
-            guard !changes.isEmpty else { return Diff(patches: []) }
-            // One loader for all files: configuration and attribute files are read once.
-            let loader = contentLoader()
-            let budget = DiffBudget(limit: options.maximumDiffSize, count: changes.count)
-            var patches = try Parallel.map(changes.count) { (item) throws(GitError) -> FilePatch in
-                guard !budget.isSpent(before: item) else {
-                    return FilePatch(change: changes[item], hunks: [], isBinary: true, omission: .diffTooLarge)
-                }
-                let patch = try patch(for: changes[item], options: options, loader: loader)
-                if patch.omission == .diffTooLarge {
-                    // Early rejection above implies the limit is smaller than a buffer.
-                    budget.spend(max(0, options.maximumDiffSize) + 1, on: item)
-                } else {
-                    budget.spend(patch.textSize, on: item)
-                }
-                return patch
-            }
-            // Which files are left out depends on their order alone, not on which were done first.
-            for item in budget.firstOmitted..<changes.count {
-                patches[item] = FilePatch(change: changes[item], hunks: [], isBinary: true, omission: .diffTooLarge)
-            }
-            return Diff(patches: patches)
+            try buildDiff(changes(target, options: options), options: options, refreshIDs: false)
         }
+    }
+
+    /// Build patches for a selection from `changes` or `status` without another scan.
+    /// Input order determines both display order and the shared diff budget. Working tree
+    /// content is read on demand. Refresh the list after saves or index changes.
+    public func diff(for changes: [FileChange], options: DiffOptions = DiffOptions()) throws(GitError) -> Diff {
+        try Cancellation.run { () throws(GitError) -> Diff in
+            try buildDiff(changes, options: options, refreshIDs: true)
+        }
+    }
+
+    private func buildDiff(
+        _ changes: [FileChange], options: DiffOptions, refreshIDs: Bool
+    ) throws(GitError) -> Diff {
+        guard !changes.isEmpty else { return Diff(patches: []) }
+        let context = PatchContext(self, refreshIDs: refreshIDs)
+        let budget = DiffBudget(limit: options.maximumDiffSize, count: changes.count)
+        var patches = try Parallel.map(changes.count) { (item) throws(GitError) -> FilePatch in
+            guard !budget.isSpent(before: item) else {
+                return FilePatch(change: changes[item], hunks: [], isBinary: true, omission: .diffTooLarge)
+            }
+            let patch = try patch(for: changes[item], options: options, context: context)
+            if patch.omission == .diffTooLarge {
+                // Early rejection above implies the limit is smaller than a buffer.
+                budget.spend(max(0, options.maximumDiffSize) + 1, on: item)
+            } else {
+                budget.spend(patch.textSize, on: item)
+            }
+            return patch
+        }
+        // Which files are left out depends on their order alone, not on which were done first.
+        for item in budget.firstOmitted..<changes.count {
+            patches[item] = FilePatch(change: changes[item], hunks: [], isBinary: true, omission: .diffTooLarge)
+        }
+        return Diff(patches: patches)
     }
 
     /// What is checked out and how the index and working tree differ from it.

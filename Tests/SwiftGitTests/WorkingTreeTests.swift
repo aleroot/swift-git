@@ -70,6 +70,69 @@ extension Fixture {
 }
 
 @Suite struct StatusTests {
+    @Test func refreshesOnlyTheTrackedFilesThatWereSaved() throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        for path in ["a", "src/b", "src/c", "src/d", "other"] { try fixture.write(path, "old\n") }
+        try fixture.commit("base")
+        try fixture.git("update-index", "--skip-worktree", "src/d")
+        try fixture.write("src/d", "skip\n")
+        try fixture.write("src/b", "staged\n")
+        try fixture.git("add", "src/b")
+        try fixture.write("src/b", "draft\n")
+        try fixture.remove("a")
+        try fixture.write("other", "unrelated\n")
+        try fixture.write("new", "untracked\n")
+        try fixture.write("intent", "intent\n")
+        try fixture.git("add", "-N", "intent")
+        try fixture.git("update-index", "--index-version", "4")
+        let repository = try fixture.openIsolated()
+        let paths = ["src/b", "src", "src/c", "src/d", "new", "a", "intent", "src/b", "", "../a", "a\0b"]
+        let selected = try repository.unstagedChanges(forTrackedPaths: paths)
+        #expect(selected.map(\.path) == ["a", "intent", "src/b"])
+        let expected = try repository.changes(.unstaged).filter { paths.contains($0.path) && $0.kind != .untracked }
+        #expect(selected == expected)
+        try fixture.git("add", "src/b")
+        #expect(try repository.unstagedChanges(forTrackedPaths: ["src/b"]).isEmpty)
+        try fixture.write("src/b", "again\n")
+        let saved = try repository.unstagedChanges(forTrackedPaths: ["src/b"])
+        #expect(try repository.diff(for: saved).unifiedText.contains("-draft\n+again\n"))
+    }
+
+    @Test func targetedRefreshStopsAtReplacedDirectories() throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        try fixture.write("src/nested/file", "old\n")
+        try fixture.commit("base")
+        try fixture.remove("src")
+        try fixture.write("replacement/nested/file", "new\n")
+        try FileManager.default.createSymbolicLink(atPath: fixture.path + "/src", withDestinationPath: "replacement")
+        let changes = try fixture.openIsolated().unstagedChanges(forTrackedPaths: ["src/nested/file"])
+        #expect(changes.map(\.kind) == [.deleted])
+    }
+
+    @Test func selectedPatchesRespectOrderBudgetAndSubsequentSaves() throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        try fixture.write("a", "old\n")
+        try fixture.commit("base")
+        try fixture.write("a", "first\n")
+        try fixture.write("b", "new\n")
+        let repository = try fixture.openIsolated()
+        let rows = Array(try repository.changes(.unstaged).reversed())
+        try fixture.write("a", "second\n")
+        let patches = try repository.diff(for: rows).patches
+        let fresh = try repository.diff(.unstaged).patches
+        #expect(patches == Array(fresh.reversed()))
+        #expect(patches == (try rows.map { try repository.patch(for: $0) }))
+        #expect(patches.last?.change.new?.id != rows.last?.new?.id)
+        var limits = DiffOptions()
+        limits.maximumDiffSize = 4
+        let limited = try repository.diff(for: rows, options: limits)
+        #expect(limited.patches.map(\.omission) == [nil, .diffTooLarge])
+        #expect(try repository.diff(for: []).patches.isEmpty)
+    }
+
     @Test func matchesGitStatus() throws {
         let fixture = try Fixture()
         defer { fixture.cleanUp() }
@@ -174,6 +237,7 @@ extension Fixture {
         #expect(status.state == .merge)
         #expect(status.entries.map(\.path) == ["a.txt"])
         #expect(status.entries[0].isConflicted)
+        #expect(try repository.unstagedChanges(forTrackedPaths: ["a.txt"]) == status.entries.compactMap(\.unstaged))
         let patch = try repository.patch(for: try #require(status.entries[0].unstaged))
         #expect(patch.unifiedText.contains("+<<<<<<< HEAD"))
     }

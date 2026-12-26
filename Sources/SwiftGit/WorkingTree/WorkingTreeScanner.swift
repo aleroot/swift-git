@@ -88,6 +88,10 @@ struct WorkingTreeScanner: Sendable {
         return try walk.run(matcher: matcher)
     }
 
+    func changes(in index: GitIndex, trackedPaths: [String]) throws(GitError) -> WorkingTreeChanges {
+        try Walk(scanner: self, index: index).run(trackedPaths: trackedPaths)
+    }
+
     fileprivate func mode(for status: FileSystem.Status, tracked: FileMode?) -> FileMode {
         if status.kind == .symlink { return .symlink }
         if !supportsSymlinks, tracked?.kind == .symlink { return .symlink }
@@ -175,7 +179,7 @@ private enum Claim {
 
 /// Scratch memory and results of one thread of the walk.
 private final class WalkWorker {
-    let listing = DirectoryListing()
+    lazy var listing = DirectoryListing()
     var names = NameTable()
     var foldedNames = NameTable()
     var childNames = NameTable()
@@ -243,6 +247,37 @@ private struct Walk {
     init(scanner: WorkingTreeScanner, index: GitIndex) {
         self.scanner = scanner
         self.index = index
+    }
+
+    /// Look up exact index entries before touching the filesystem. Use index positions
+    /// for deduplication because Swift strings can compare equal with different UTF-8 bytes.
+    func run(trackedPaths: [String]) throws(GitError) -> WorkingTreeChanges {
+        let worker = workers[0]
+        var seen: Set<Int> = []
+        for var path in trackedPaths {
+            try Cancellation.check()
+            guard !path.isEmpty, !path.utf8.contains(0) else { continue }
+            let entries = path.withUTF8 { index.positions(of: $0) }
+            guard !entries.isEmpty, seen.insert(entries.lowerBound).inserted else { continue }
+            // Like the directory walk, stop if a parent has been replaced by a symlink.
+            let bytes = path.utf8
+            var missingParent = false
+            for slash in bytes.indices where bytes[slash] == 0x2F {
+                let parent = String(decoding: bytes[..<slash], as: UTF8.self)
+                if FileSystem.status(of: FileSystem.join(scanner.root, parent))?.kind != .directory {
+                    missingParent = true
+                    break
+                }
+            }
+            if missingParent {
+                missing(entries, worker)
+            } else {
+                _ = inspect(entries, FileSystem.status(of: FileSystem.join(scanner.root, path)), worker)
+            }
+        }
+        var changes = WorkingTreeChanges()
+        changes.tracked = worker.tracked + (try resolve(worker.candidates))
+        return changes
     }
 
     mutating func run(matcher: IgnoreMatcher?) throws(GitError) -> WorkingTreeChanges {

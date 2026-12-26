@@ -29,6 +29,8 @@ import Testing
             }
             return [
                 error { () throws(GitError) in try repository.status() },
+                error { () throws(GitError) in try repository.unstagedChanges(forTrackedPaths: ["README.md"]) },
+                error { () throws(GitError) in try repository.diff(for: []) },
                 error { () throws(GitError) in try repository.changes(.workingTree()) },
                 error { () throws(GitError) in try repository.diff(.workingTree()) },
                 error { () throws(GitError) in try repository.diff(.commit(head)) },

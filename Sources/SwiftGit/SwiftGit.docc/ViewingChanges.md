@@ -54,8 +54,8 @@ if let tip = try repository.head().commitID, let base = try repository.mergeBase
 
 ### Files first, lines on demand
 
-``Repository/changes(_:options:)`` returns the files that differ without reading their content
-(beyond what rename detection needs). ``Repository/patch(for:options:)`` computes the hunks of
+``Repository/changes(_:options:)`` lists changes without building hunks. It can read files
+to verify edits or detect renames. ``Repository/patch(for:options:)`` computes the hunks of
 one of them. A list that shows files and expands one at a time never pays for the others:
 
 ```swift
@@ -71,6 +71,24 @@ for hunk in patch.hunks {
 ``Diff/unifiedText`` renders the result in `git diff` format, which is also a compact way to hand
 a change to a language model.
 
+### Refreshing a change viewer
+
+After the editor saves a known tracked file, ``Repository/unstagedChanges(forTrackedPaths:)``
+reads the current index and checks the requested paths against disk. Pass exact
+repository-relative paths from the index. A path absent from the result has no tracked
+unstaged change. New untracked files and directory contents require a full refresh.
+
+```swift
+let edits = try repository.unstagedChanges(forTrackedPaths: ["Sources/App.swift"])
+let preview = try repository.diff(for: edits)
+```
+
+For several expanded rows, pass the corresponding changes from the current list to
+``Repository/diff(for:options:)``. The patches share a budget and follow the order you pass.
+This also works for a selection from `changes(.workingTree())` when you want staged and
+unstaged edits combined. A selection keeps the original paths, modes and base versions.
+Reload the list when files move, the index changes or a branch switches.
+
 ### Options
 
 ``DiffOptions`` controls:
@@ -81,6 +99,7 @@ a change to a language model.
   with git's thresholds and its similarity figures.
 - `maximumFileSize`: above this size a file is reported without hunks, with `isBinary` set, and
   neither side of it is loaded (8 MiB).
+- `maximumFileLines`: skip line matching when either version exceeds the limit (default unlimited).
 - `maximumDiffSize`: how many bytes of lines `diff` returns; the files after that are listed
   without hunks (32 MiB).
 

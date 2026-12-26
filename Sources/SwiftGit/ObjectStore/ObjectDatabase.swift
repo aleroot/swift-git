@@ -162,15 +162,26 @@ final class ObjectDatabase: ObjectStore {
     }
 
     func ids(matching prefix: ObjectIDPrefix) throws(GitError) -> [ObjectID] {
+        try prefixLookup().ids(matching: prefix)
+    }
+
+    /// One pack listing for all the abbreviated IDs in one diff. Workers can search
+    /// immutable pack indexes without serialising on the directory refresh lock.
+    func prefixLookup() -> PrefixLookup {
         refreshPacks()
-        var matches: [ObjectID] = []
-        for pack in packs.withLock({ $0.files }) {
-            matches += pack.ids(matching: prefix)
+        return PrefixLookup(packs: packs.withLock { $0.files }, looseStores: looseStores)
+    }
+
+    struct PrefixLookup: Sendable {
+        let packs: [PackFile]
+        let looseStores: [LooseObjectStore]
+
+        func ids(matching prefix: ObjectIDPrefix) throws(GitError) -> [ObjectID] {
+            var matches: [ObjectID] = []
+            for pack in packs { matches += pack.ids(matching: prefix) }
+            for store in looseStores { matches += try store.ids(matching: prefix) }
+            return matches
         }
-        for store in looseStores {
-            matches += try store.ids(matching: prefix)
-        }
-        return matches
     }
 
     /// Releases every cached object and delta base. What is mapped stays mapped: those pages

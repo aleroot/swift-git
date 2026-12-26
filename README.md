@@ -41,7 +41,7 @@ print(diff.unifiedText)                           // in `git diff` format, for a
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/aleroot/swift-git", from: "0.1.0"),
+    .package(url: "https://github.com/aleroot/swift-git", from: "0.1.1"),
 ],
 targets: [
     .target(name: "MyApp", dependencies: [
