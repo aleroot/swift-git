@@ -96,7 +96,7 @@ extension Repository {
         statCache.removeAll()
     }
 
-    func checkWorktrees(_ target: String, current: String) throws(GitError) {
+    func checkWorktrees(_ target: String, current: String? = nil) throws(GitError) {
         let common = try Self.physical(layout.commonDirectory)
         var directories = [common]
         let linked = common + "/worktrees"

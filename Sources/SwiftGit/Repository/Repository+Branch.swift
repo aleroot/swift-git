@@ -20,11 +20,14 @@ extension Repository {
         else {
             throw .unsupported("branch already exists or contains other branches: \(name)")
         }
-        let current = try references.reference(named: "HEAD")?.target == .symbolic(ref)
+        // An unborn branch has no ref file but HEAD already reserves its name.
+        try checkWorktrees(ref)
         try publishReference(
             ref, replacing: nil, with: tip, signer: configuredSigner(),
-            message: "branch: Created from " + (start?.hex ?? "HEAD"), logHead: current)
-        return Branch(name: name, referenceName: ref, kind: .local, tip: tip, isCurrent: current, upstream: nil)
+            message: "branch: Created from " + (start?.hex ?? "HEAD"), logHead: false)
+        return Branch(
+            name: name, referenceName: ref, kind: .local, tip: tip, isCurrent: false,
+            upstream: Self.upstream(of: ref, in: configuration()))
     }
 
     /// Create only real directories beneath the resolved repository boundary.

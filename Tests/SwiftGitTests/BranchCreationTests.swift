@@ -22,3 +22,16 @@ import Testing
         #expect(try repo.head().branchName == branch.name)
     }
 }
+
+extension BranchCreationTests {
+    @Test func leavesUnbornHeadAlone() throws {
+        let f = try Fixture()
+        defer { f.cleanUp() }
+        try f.commit("base")
+        let repository = try f.open()
+        let tip = try repository.resolve("main")
+        try f.git("switch", "--orphan", "pending")
+        #expect(throws: GitError.self) { try repository.createBranch("pending", from: tip) }
+        #expect(try repository.head() == .branch(name: "pending", tip: nil))
+    }
+}
