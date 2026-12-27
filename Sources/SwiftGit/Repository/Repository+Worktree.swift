@@ -83,7 +83,9 @@ extension Repository {
         guard renamex_np(temp, root, UInt32(RENAME_EXCL)) == 0 else { throw .io(path: root, code: errno) }
         published = true
         guard unlink(record + "/locked") == 0 else { throw .io(path: record, code: errno) }
-        return Worktree(path: URL(fileURLWithPath: root, isDirectory: true), isMain: false, isCurrent: false)
+        return Worktree(
+            path: URL(fileURLWithPath: root, isDirectory: true), isMain: false, isCurrent: false,
+            branchName: ref.map { String($0.dropFirst("refs/heads/".count)) }, isLocked: false)
     }
 
     /// Remove an idle, clean linked checkout. Refuse ignored files and unreferenced detached tips.
@@ -105,6 +107,7 @@ extension Repository {
         let lock = try AtomicFile(record + "/index", lock: true)
         let headLock = try AtomicFile(record + "/HEAD", lock: true)
         let status = try linked.status()
+        guard status.head.branchName == worktree.branchName else { throw .staleChange(path: root) }
         guard status.isClean, let tip = status.head.commitID else { throw .unsupported("dirty or unborn worktree") }
         if case .detached = status.head, try !branches().contains(where: { $0.tip == tip }) {
             throw .unsupported("create a branch for the detached tip before removal")
@@ -151,6 +154,9 @@ extension Repository {
         do throws(GitError) {
             try checkout.apply()
             try Cancellation.check()
+            guard try linked.head() == status.head, FileSystem.status(of: record + "/locked") == nil else {
+                throw .staleChange(path: root)
+            }
             guard renamex_np(record, retired, UInt32(RENAME_EXCL)) == 0 else { throw .io(path: record, code: errno) }
         } catch {
             try checkout.undo()

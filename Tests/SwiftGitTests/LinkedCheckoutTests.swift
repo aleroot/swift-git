@@ -17,6 +17,14 @@ import Testing
         #expect(try f.git("-C", path.path, "status", "--porcelain").isEmpty)
         #expect(try f.git("-C", path.path, "branch", "--show-current") == "agent")
         #expect(throws: GitError.self) { try repo.switchBranch(to: branch) }
+        #expect(repo.worktrees().first { !$0.isMain }?.branchName == branch.name)
+        try f.git("worktree", "lock", path.path)
+        #expect(repo.worktrees().first { !$0.isMain }?.isLocked == true)
+        #expect(throws: GitError.self) { try repo.removeWorktree(linked) }
+        try f.git("worktree", "unlock", path.path)
+        try Data("edit".utf8).write(to: path.appending(path: "dir/a"))
+        #expect(throws: GitError.self) { try repo.removeWorktree(linked) }
+        try Data("content".utf8).write(to: path.appending(path: "dir/a"))
         let extra = path.appending(path: "keep.log")
         try Data([1]).write(to: extra)
         #expect(throws: GitError.self) { try repo.removeWorktree(linked) }

@@ -57,6 +57,11 @@ public struct Worktree: Sendable, Hashable, Identifiable {
     /// The working tree this `Repository` instance was opened on.
     public let isCurrent: Bool
 
+    /// Short local branch name, or nil for detached or unavailable HEAD.
+    public let branchName: String?
+    /// Whether Git has marked this checkout as locked against removal.
+    public let isLocked: Bool
+
     public var id: URL { path }
 }
 
@@ -123,6 +128,12 @@ extension Repository {
 
     /// The main working tree (unless the repository is bare) and every linked one.
     public func worktrees() -> [Worktree] {
+        func branch(in directory: String) -> String? {
+            guard let head = FileSystem.text(of: directory + "/HEAD")?.trimmingWhitespace(),
+                head.hasPrefix("ref: refs/heads/")
+            else { return nil }
+            return String(head.dropFirst("ref: refs/heads/".count))
+        }
         var worktrees: [Worktree] = []
         let common = layout.commonDirectory
         if common.hasSuffix("/.git"), configuration().bool("core", "bare") != true {
@@ -130,7 +141,7 @@ extension Repository {
             worktrees.append(
                 Worktree(
                     path: URL(fileURLWithPath: path, isDirectory: true), isMain: true,
-                    isCurrent: path == layout.workingDirectory))
+                    isCurrent: path == layout.workingDirectory, branchName: branch(in: common), isLocked: false))
         }
         let directory = FileSystem.join(common, "worktrees")
         for entry in FileSystem.entries(of: directory).sorted(by: { pathPrecedes($0.name, $1.name) }) {
@@ -141,7 +152,8 @@ extension Repository {
             worktrees.append(
                 Worktree(
                     path: URL(fileURLWithPath: path, isDirectory: true), isMain: false,
-                    isCurrent: path == layout.workingDirectory))
+                    isCurrent: path == layout.workingDirectory, branchName: branch(in: record),
+                    isLocked: FileSystem.status(of: record + "/locked") != nil))
         }
         return worktrees
     }
