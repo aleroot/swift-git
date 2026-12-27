@@ -44,3 +44,12 @@ and working trees described by an fsmonitor hook are skipped (about 400). The ru
 swift-git shares no source or test files with git, which is licensed under the GPL: git is the
 oracle the tests run, not a part of the package. The corpus is generated on your machine, from
 your checkout of git, and never added to this repository.
+
+## GitHub Actions
+
+CI uses one `xcode-27` runner. If GitHub cannot assign a runner, retry from the Actions
+tab. The repository variable `SWIFTGIT_RUNNER` can select an available compatible runner.
+Builds use the package’s macOS 27.3 minimum. When the Xcode 27.3 SDK is installed on
+macOS 27.0–27.2, CI lowers the minimum in the temporary checkout to 27.0 after the
+build so the test executables can run. Run the tests on 27.3 or later for validation
+with the shipping deployment target.

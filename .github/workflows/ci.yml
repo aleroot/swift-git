@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -12,7 +13,7 @@ concurrency:
 jobs:
   test:
     name: macOS 27
-    runs-on: xcode-27
+    runs-on: ${{ vars.SWIFTGIT_RUNNER || 'xcode-27' }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
     steps:
@@ -27,6 +28,16 @@ jobs:
 
       - name: Build (warnings are errors)
         run: swift build -Xswiftc -warnings-as-errors
+
+      # The hosted Xcode 27 image can ship a newer SDK than its macOS runtime.
+      # Keep the shipping build above at 27.3. Only adapt the CI test checkout.
+      - name: Configure tests for the installed macOS runtime
+        run: |
+          version=$(sw_vers -productVersion)
+          if [[ "$version" =~ ^27\.[012](\.|$) ]]; then
+            echo "::notice::Testing on macOS $version after building for 27.3"
+            sed -i '' 's/\.macOS("27\.3")/.macOS("27.0")/' Package.swift
+          fi
 
       - name: Test
         run: swift test --parallel
