@@ -17,7 +17,7 @@ extension Repository {
         try stage(changes, block: nil)
     }
 
-    func editIndex(_ body: (GitIndex) throws(GitError) -> [GitIndex.Edit]) throws(GitError) {
+    private func editIndex(_ body: (GitIndex) throws(GitError) -> [GitIndex.Edit]) throws(GitError) {
         try Cancellation.check()
         let path = try Self.physical(layout.gitDirectory) + "/index"
         let lock = try AtomicFile(path, lock: true)
@@ -38,11 +38,6 @@ extension Repository {
         try index.write(edits, to: lock, algorithm: objectFormat)
         try lock.publish(replacing: original)
     }
-
-    func writableObjects() throws(GitError) -> LooseObjectStore {
-        LooseObjectStore(directory: try Self.physical(layout.commonDirectory) + "/objects", algorithm: objectFormat)
-    }
-
     private func stage(_ changes: [FileChange], block: ChangeBlock?) throws(GitError) {
         guard !changes.isEmpty else { return }
         let config = configuration()
@@ -106,25 +101,5 @@ extension Repository {
             }
             return edits
         }
-    }
-
-    /// Whether ignore rules exclude this path if untracked. Includes ignored parent directories.
-    public func isIgnored(_ path: String, isDirectory: Bool = false) throws(GitError) -> Bool {
-        try Self.validate(path)
-        guard let root = layout.workingDirectory else { throw .bareRepository }
-        var matcher = ignoreMatcher(configuration())
-        var base = ""
-        for part in path.utf8.split(separator: 47) {
-            matcher = matcher.adding(
-                IgnoreFile(base: base, path: root + "/" + base + ".gitignore", foldsCase: matcher.foldsCase))
-            base += String(decoding: part, as: UTF8.self)
-            let parent = base.utf8.count < path.utf8.count
-            if matcher.isIgnored(base, isDirectory: parent || isDirectory) { return true }
-            if parent, FileSystem.status(of: root + "/" + base)?.kind == .symlink {
-                throw .unsupported("symlink in path")
-            }
-            base += "/"
-        }
-        return false
     }
 }

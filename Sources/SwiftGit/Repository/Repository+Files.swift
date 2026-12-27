@@ -94,4 +94,24 @@ extension Repository {
         }
         return matches
     }
+
+    /// Whether ignore rules exclude this path if untracked. Includes ignored parent directories.
+    public func isIgnored(_ path: String, isDirectory: Bool = false) throws(GitError) -> Bool {
+        try Self.validate(path)
+        guard let root = layout.workingDirectory else { throw .bareRepository }
+        var matcher = ignoreMatcher(configuration())
+        var base = ""
+        for part in path.utf8.split(separator: 47) {
+            matcher = matcher.adding(
+                IgnoreFile(base: base, path: root + "/" + base + ".gitignore", foldsCase: matcher.foldsCase))
+            base += String(decoding: part, as: UTF8.self)
+            let parent = base.utf8.count < path.utf8.count
+            if matcher.isIgnored(base, isDirectory: parent || isDirectory) { return true }
+            if parent, FileSystem.status(of: root + "/" + base)?.kind == .symlink {
+                throw .unsupported("symlink in path")
+            }
+            base += "/"
+        }
+        return false
+    }
 }

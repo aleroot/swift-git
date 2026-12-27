@@ -29,23 +29,4 @@ extension Repository {
             name: name, referenceName: ref, kind: .local, tip: tip, isCurrent: false,
             upstream: Self.upstream(of: ref, in: configuration()))
     }
-
-    /// Create only real directories beneath the resolved repository boundary.
-    static func ensureDirectory(_ path: String, below root: String) throws(GitError) {
-        if path == root { return }
-        guard path.utf8.starts(with: (root + "/").utf8) else { throw .unsupported("invalid directory") }
-        var parent = root
-        for component in path.utf8.dropFirst(root.utf8.count + 1).split(separator: 47) {
-            let name = String(decoding: component, as: UTF8.self)
-            try validate(name)
-            guard let fd = FileDescriptor(opening: parent, flags: O_DIRECTORY | O_NOFOLLOW_ANY) else {
-                throw .io(path: parent, code: errno)
-            }
-            parent += "/" + name
-            if mkdirat(fd.rawValue, name, 0o755) != 0 && errno != EEXIST { throw .io(path: parent, code: errno) }
-            guard FileSystem.status(of: parent)?.kind == .directory else {
-                throw .unsupported("invalid directory: \(parent)")
-            }
-        }
-    }
 }
