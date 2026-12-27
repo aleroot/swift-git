@@ -106,13 +106,24 @@ private final class FanoutListings: Sendable {
 }
 
 extension LooseObjectStore {
+    func write(_ bytes: [UInt8], as type: ObjectType) throws(GitError) -> ObjectID {
+        let empty: [UInt8] = []
+        return try writeSlices(type, prefix: empty.span, replacement: bytes.span, suffix: empty.span)
+    }
+
     /// Stream the three slices directly into the object. Publish it before the index can refer to it.
     func writeBlob(
         prefix: Span<UInt8>, replacement: Span<UInt8>, suffix: Span<UInt8>
     ) throws(GitError) -> ObjectID {
+        try writeSlices(.blob, prefix: prefix, replacement: replacement, suffix: suffix)
+    }
+
+    private func writeSlices(
+        _ type: ObjectType, prefix: Span<UInt8>, replacement: Span<UInt8>, suffix: Span<UInt8>
+    ) throws(GitError) -> ObjectID {
         let size = prefix.count + replacement.count + suffix.count
-        guard size <= Inflater.maximumSize else { throw .unsupported("restored blob too large") }
-        let header = Array("blob \(size)\0".utf8)
+        guard size <= Inflater.maximumSize else { throw .unsupported("object too large") }
+        let header = Array("\(type.rawValue) \(size)\0".utf8)
         var digest = Digest(algorithm)
         digest.update(header.span)
         digest.update(prefix)
@@ -131,9 +142,9 @@ extension LooseObjectStore {
         let path = path(of: id)
         if try AtomicFile.original(at: path) != nil {
             // Validate the on-disk copy even when the repository has this object cached.
-            guard let object = try read(id), object.type == .blob,
-                ObjectHasher.id(of: .blob, content: object.data, algorithm: algorithm) == id
-            else { throw .corrupted("invalid loose blob \(hex)") }
+            guard let object = try read(id), object.type == type,
+                ObjectHasher.id(of: type, content: object.data, algorithm: algorithm) == id
+            else { throw .corrupted("invalid loose object \(hex)") }
             return id
         }
         let output = try AtomicFile(path, creationMode: 0o444)

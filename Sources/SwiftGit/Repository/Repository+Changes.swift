@@ -302,7 +302,7 @@ extension Repository {
     }
 
     /// How the working tree differs from the index.
-    private func scan(_ index: GitIndex, _ options: DiffOptions) throws(GitError) -> WorkingTreeChanges {
+    func scan(_ index: GitIndex, _ options: DiffOptions) throws(GitError) -> WorkingTreeChanges {
         let configuration = configuration()
         let matcher = options.includeUntracked ? ignoreMatcher(configuration) : nil
         return try scanner(options, configuration).changes(in: index, ignoring: matcher)
@@ -492,7 +492,7 @@ extension Repository {
     }
 
     /// Repository-wide ignore rules: the user's excludes file, then `info/exclude`.
-    private func ignoreMatcher(_ configuration: GitConfig) -> IgnoreMatcher {
+    func ignoreMatcher(_ configuration: GitConfig) -> IgnoreMatcher {
         var paths: [String] = []
         if let path = userFile(configuration, "excludesfile", fallback: ".config/git/ignore") { paths.append(path) }
         paths.append(FileSystem.join(layout.commonDirectory, "info/exclude"))
