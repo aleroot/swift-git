@@ -63,6 +63,12 @@ let state = repository.state()                 // .merge, .rebase, .cherryPick, 
 let branches = try repository.branches(.local)
 ```
 
+Display the local branches by name and mark the one with `isCurrent`. When the user
+selects a row, pass that branch to `try repository.switchBranch(to: selectedBranch)`.
+You can also pass a short name such as `"main"`. Refresh the list and status afterwards.
+A switch preserves unrelated edits and refuses to overwrite conflicting changes.
+Serialize switches with editor saves and other repository writes.
+
 To tell how a branch relates to the branch it tracks:
 
 ```swift

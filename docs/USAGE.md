@@ -1,5 +1,39 @@
 # Using swift-git in an app
 
+## Switch local branches
+
+Use the full reference name (`branch.id`) as the row identifier. Mark `isCurrent` in the
+picker. Pass the selected value back on a background task so SwiftGit can check that its
+tip still matches what the user saw.
+
+```swift
+let branches = try repository.branches(.local)
+
+// When the user selects a row from this list
+let selected = branches[selectedIndex]
+try repository.switchBranch(to: selected)
+let refreshed = try repository.branches(.local)
+let status = try repository.status()
+```
+
+For a known local name, `try repository.switchBranch(to: "feature/ui")` uses its current tip.
+There is no force option. A staged change, local edit, missing file or untracked file in the
+way stops the switch. Unrelated edits remain staged or unstaged as before. On
+`GitError.staleChange`, refresh the list and status before asking the user how to proceed.
+
+Use trusted repositories and serialize switches with editor saves and other writes.
+The current HEAD must have a commit. Switching supports existing local branches and
+regular files, including executables. It rejects active operations, branches checked out
+elsewhere, sparse checkouts, changes to symlinks, submodules or `.gitattributes`, unsupported
+checkout conversions and file/directory replacements. The working tree and Git directory
+must share a volume with rename-swap support. SwiftGit does not run hooks, update the
+reflog, create tracking branches or fetch remotes.
+
+SwiftGit rolls back on errors and cancellation. The switch spans multiple file renames,
+so a process crash can interrupt it. If rollback cannot safely replace a concurrent edit,
+the error identifies the recovery directory. Preserve that directory and inspect the
+working tree and index before retrying.
+
 ## Restore a reviewed change
 
 Keep the exact change or block shown in the preview. After confirmation, call one overload

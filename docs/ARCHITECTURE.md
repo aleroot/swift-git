@@ -224,7 +224,7 @@ a checkout of git at test time when `SWIFTGIT_GIT_SOURCE` names one.
 
 ## Restore
 
-Only `Repository.restore` writes to disk. Both destinations take Git’s exclusive
+Both restore destinations take Git’s exclusive
 `index.lock` and validate the index checksum and extensions before using a reviewed change.
 A working tree restore checks the staged entry,
 streams the working bytes through the object hash and publishes a sibling temporary file
@@ -237,3 +237,14 @@ to the lock file. Entries with ambiguous timestamps have their cached sizes clea
 The writer keeps resolve-undo records, drops derived caches and rejects unknown extensions.
 A partial unstage streams a new loose blob through libz and syncs it before publishing the index.
 An interrupted write can leave an unreachable blob, which Git can prune.
+
+## Branch switching
+
+`Repository.switchBranch` holds `index.lock` and `HEAD.lock`. It compares the two
+commit trees, checks affected paths against the index and hashes their working files.
+It writes one verified blob at a time to a private directory under the worktree’s Git
+directory. Unrelated index entries pass through the restore writer unchanged.
+
+Renames with exclusive creation or swap keep the old files for rollback. The index
+follows the working files. After rechecking the references, the switch publishes
+symbolic HEAD last. Failure before that point reverses the renames in reverse order.

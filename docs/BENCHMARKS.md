@@ -259,6 +259,24 @@ A stripped release client that calls status, patch and restore was 70,112 bytes 
 than the status and patch client linked against 0.1.1. Both used Swift 6.4.4, `-O`,
 `-dead_strip` and `strip -x` on macOS 27.3. This measures a standalone client.
 
+## Local branch switching
+
+On the Apple M1 with macOS 27.3 and Swift 6.4.4, a release build listed 1,000 packed
+local branches in 2.04 ms (median of 15 warm calls). The fixture has 10,000 tracked
+1 KiB files. Switch timings are medians of 16 alternating switches after two warmups.
+The same repository instance is reused. Each Git command includes process startup.
+
+| Changed files | Selected `Branch` | Short name | `git switch -q` |
+|---:|---:|---:|---:|
+| 1 | 3.43 ms | 3.49 ms | 63.52 ms |
+| 100 | 58.33 ms | — | 81.15 ms |
+
+The benchmark verifies HEAD after each switch and a clean status after each series.
+It measures regular file replacements with repeated content. Different blobs, cold
+caches and other filesystems may cost more. Git also maintains the reflog.
+Run `RUN_BENCHMARKS=1 swift test -c release --filter SwitchBenchmarks` to reproduce
+in a fresh temporary repository.
+
 ## Reproducing
 
 ```bash

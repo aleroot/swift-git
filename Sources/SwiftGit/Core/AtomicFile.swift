@@ -70,6 +70,22 @@ struct AtomicFile: ~Copyable {
         }
     }
 
+    private mutating func finish() throws(GitError) {
+        let result = close(descriptor)
+        descriptor = -1
+        guard result == 0 else { throw .io(path: path, code: errno) }
+        try Cancellation.check()
+    }
+
+    /// Hand the closed file to a multi-file checkout in its private staging directory.
+    /// The caller takes responsibility for moving or removing the returned sibling name.
+    consuming func takeTemporary() throws(GitError) -> String {
+        try finish()
+        try validate(replacing: nil)
+        published = true
+        return temporary
+    }
+
     /// The last cancellation point precedes the rename. Once visible, the write succeeded.
     consuming func publish(replacing original: stat?, mode: mode_t? = nil, synchronize: Bool = false) throws(GitError) {
         // Keep the process creation mask on new files. Replacements retain the prior permissions.
@@ -77,10 +93,7 @@ struct AtomicFile: ~Copyable {
             throw .io(path: path, code: errno)
         }
         if synchronize && fsync(descriptor) != 0 { throw .io(path: path, code: errno) }
-        let result = close(descriptor)
-        descriptor = -1
-        guard result == 0 else { throw .io(path: path, code: errno) }
-        try Cancellation.check()
+        try finish()
         try validate(replacing: original)
         let flags = original == nil ? UInt32(RENAME_EXCL) : 0
         guard renameatx_np(directory.rawValue, temporary, directory.rawValue, name, flags) == 0 else {
@@ -89,7 +102,7 @@ struct AtomicFile: ~Copyable {
         published = true
     }
 
-    private static func matches(_ current: stat, _ original: stat) -> Bool {
+    static func matches(_ current: stat, _ original: stat) -> Bool {
         current.st_ino == original.st_ino && current.st_dev == original.st_dev && current.st_size == original.st_size
             && current.st_ctimespec.tv_sec == original.st_ctimespec.tv_sec
             && current.st_ctimespec.tv_nsec == original.st_ctimespec.tv_nsec

@@ -1,11 +1,11 @@
 # ``SwiftGit``
 
-Inspect a local git repository and restore reviewed changes.
+Inspect a local git repository, switch branches and restore reviewed changes.
 
 ## Overview
 
-SwiftGit reads git repositories directly. Only explicit restore operations write to disk.
-Use them to discard an unstaged edit or to unstage a change. The library uses no git
+SwiftGit reads git repositories directly. Only branch switches and explicit restores
+write to disk. The library uses no git
 executable, libgit2 or network connection.
 
 ```swift

@@ -5,7 +5,7 @@ import Synchronization
     #error("SwiftGit requires macOS 27.3 or later")
 #endif
 
-/// A local git repository. Only explicit restore operations write to disk.
+/// A local git repository. Only explicit restores and branch switches write to disk.
 ///
 /// Open one per repository and keep it. Every call reads the current references, index and
 /// working tree, so results always reflect what is on disk; what an instance keeps between

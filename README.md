@@ -10,9 +10,10 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-green" alt="License"></a>
 </p>
 
-swift-git reads status, diffs, history, branches and revisions straight from disk. Only an
-explicit [restore](docs/USAGE.md#restore-a-reviewed-change) writes to the repository. Discard
-unstaged edits or unstage a file or a single block. It uses the system’s libz and CryptoKit.
+swift-git reads status, diffs, history, branches and revisions straight from disk.
+It writes only when you [switch local branches](docs/USAGE.md#switch-local-branches)
+or [restore a reviewed change](docs/USAGE.md#restore-a-reviewed-change).
+It uses the system’s libz and CryptoKit.
 It runs no git processes and makes no network requests.
 
 ```swift
@@ -63,7 +64,8 @@ let repository = try Repository(at: projectURL)        // working tree, a direct
 
 // Where am I?
 let head = try repository.head()                       // .branch(name:tip:) or .detached
-let branches = try repository.branches(.local)
+let branches = try repository.branches(.local)        // use isCurrent to mark the selection
+// After the user chooses a branch, call try repository.switchBranch(to: selectedBranch)
 let state = repository.state()                         // .merge, .rebase, ... or .none
 
 // What changed?

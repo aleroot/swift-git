@@ -50,7 +50,7 @@ extension Repository {
     }
 
     // Resolve the repository boundary only. O_NOFOLLOW_ANY rejects symlinks below it.
-    private static func physical(_ directory: String) throws(GitError) -> String {
+    static func physical(_ directory: String) throws(GitError) -> String {
         guard FileSystem.status(of: directory)?.kind == .directory else {
             throw .unsupported("invalid repository directory")
         }
@@ -59,17 +59,17 @@ extension Repository {
         return String(cString: path)
     }
 
-    private static func validate(_ path: String) throws(GitError) {
+    static func validate(_ path: String) throws(GitError) {
         guard !path.utf8.contains(0),
             path.utf8.split(separator: 47, omittingEmptySubsequences: false).allSatisfy({ bytes in
                 let component = String(decoding: bytes, as: UTF8.self)
                 let visible = component.unicodeScalars.filter { !$0.properties.isDefaultIgnorableCodePoint }
                 return !bytes.isEmpty && component != "." && component != ".." && String(visible).lowercased() != ".git"
             })
-        else { throw .unsupported("unsafe restore path") }
+        else { throw .unsupported("unsafe working tree path") }
     }
 
-    private func checkedBlob(_ id: ObjectID) throws(GitError) -> [UInt8] {
+    func checkedBlob(_ id: ObjectID) throws(GitError) -> [UInt8] {
         let bytes = try blob(id)
         guard ObjectHasher.id(of: .blob, content: bytes, algorithm: objectFormat) == id else {
             throw .corrupted("blob content does not match \(id.hex)")
@@ -91,11 +91,7 @@ extension Repository {
         let current = try AtomicFile.original(at: path)
         let config = configuration()
         guard let filter = workingTree(config)?.filter else { throw .bareRepository }
-        let attributes = filter.attributes.attributes(of: name)
-        guard attributes["filter"] == nil, attributes["working-tree-encoding"] == nil,
-            attributes["ident"] != .set, attributes["eol"] != .value("crlf"),
-            config.bool("core", "autocrlf") != true, config.string("core", "eol")?.lowercased() != "crlf"
-        else { throw .unsupported("checkout conversion for \(name)") }
+        try validateCheckout(name, config: config, filter: filter)
         var mode = current.map { $0.st_mode & 0o777 } ?? creationMode
         let trustsMode = config.bool("core", "filemode") ?? true
         if let current, let expected = change.new, let reviewed = expected.id {
@@ -211,5 +207,13 @@ extension Repository {
         let directory = FileSystem.join(try Self.physical(layout.commonDirectory), "objects")
         let store = LooseObjectStore(directory: directory, algorithm: objectFormat)
         return try store.writeBlob(prefix: prefix, replacement: replacement, suffix: suffix)
+    }
+
+    func validateCheckout(_ name: String, config: GitConfig, filter: WorkingTreeFilter) throws(GitError) {
+        let attributes = filter.attributes.attributes(of: name)
+        guard attributes["filter"] == nil, attributes["working-tree-encoding"] == nil,
+            attributes["ident"] != .set, attributes["eol"] != .value("crlf"),
+            config.bool("core", "autocrlf") != true, config.string("core", "eol")?.lowercased() != "crlf"
+        else { throw .unsupported("checkout conversion for \(name)") }
     }
 }

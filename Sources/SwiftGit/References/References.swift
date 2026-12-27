@@ -1,3 +1,4 @@
+import Darwin
 import Synchronization
 
 /// A named pointer to an object (`refs/heads/main`) or to another reference (`HEAD`).
@@ -19,6 +20,8 @@ public struct Reference: Sendable, Hashable {
 /// Read access to a reference back end. `FilesReferenceStore` is the classic
 /// loose + packed layout; a reftable reader would be another conformance.
 protocol ReferenceStore: Sendable {
+    /// Exact spelling is required before writing a symbolic HEAD.
+    func localBranchTip(named name: String) throws(GitError) -> ObjectID?
     func reference(named name: String) throws(GitError) -> Reference?
     /// All references whose name starts with `prefix` (which must start with `refs/`), sorted by name.
     func references(withPrefix prefix: String) throws(GitError) -> [Reference]
@@ -61,6 +64,26 @@ final class FilesReferenceStore: ReferenceStore {
     init(gitDirectory: String, commonDirectory: String) {
         self.gitDirectory = gitDirectory
         self.commonDirectory = commonDirectory
+    }
+
+    func localBranchTip(named name: String) throws(GitError) -> ObjectID? {
+        guard name.hasPrefix("refs/heads/"), Self.isSafe(name) else { return nil }
+        if let reference = try loose(named: name, in: commonDirectory) {
+            // A case-insensitive volume can open "Main" when the ref on disk is "main".
+            // Writing the wrong spelling would break HEAD when the branch is packed.
+            guard case .direct(let id) = reference.target,
+                let actual = realpath(FileSystem.join(commonDirectory, name), nil)
+            else { return nil }
+            defer { free(actual) }
+            guard String(cString: actual).utf8.suffix(name.utf8.count + 1).elementsEqual(("/" + name).utf8)
+            else { return nil }
+            return id
+        }
+        let packed = packedReferences()
+        guard let index = packed.index(forKey: name), packed[index].key.utf8.elementsEqual(name.utf8) else {
+            return nil
+        }
+        return packed[index].value
     }
 
     func reference(named name: String) throws(GitError) -> Reference? {

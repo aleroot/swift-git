@@ -20,7 +20,7 @@ public enum GitError: Error, Sendable, Hashable, CustomStringConvertible {
     case corrupted(String)
     /// Valid git data that this library does not read yet.
     case unsupported(String)
-    /// The reviewed versions no longer match the restore source or destination.
+    /// A selected branch moved or a file differs from the version required for a write.
     case staleChange(path: String)
     /// A system call failed; `code` is the `errno` value.
     case io(path: String, code: Int32)
