@@ -26,8 +26,9 @@ The current HEAD must have a commit. Switching supports existing local branches 
 regular files, including executables. It rejects active operations, branches checked out
 elsewhere, sparse checkouts, changes to symlinks, submodules or `.gitattributes`, unsupported
 checkout conversions and file/directory replacements. The working tree and Git directory
-must share a volume with rename-swap support. SwiftGit does not run hooks, update the
-reflog, create tracking branches or fetch remotes.
+must share a volume with rename-swap support. SwiftGit writes branch creation and checkout
+reflogs when the configuration supplies a user name and email and enables logging
+by default or explicitly. It does not run hooks, create tracking branches or fetch remotes.
 
 SwiftGit rolls back on errors and cancellation. The switch spans multiple file renames,
 so a process crash can interrupt it. If rollback cannot safely replace a concurrent edit,
@@ -149,3 +150,138 @@ Open the repository from a URL the app may read (a folder the user picked, with 
 security-scoped access started). The user's `~/.gitconfig` and global ignore file live outside
 that folder: pass `environment: .isolated` to leave them out explicitly, or an `Environment` with
 the home directory your app can read.
+
+## Agent workflows
+
+Run synchronous calls away from the main actor. Use trusted repositories and serialize
+mutations with saves, Git commands and other writers. Keep an editor's unsaved buffers
+separate. Git locks coordinate cooperating writers. Several file renames can be visible
+during one operation. Cancellation or an error before publication triggers rollback of
+prepared changes. A crash or a concurrent write can require manual recovery.
+
+### Discover files and limit review output
+
+```swift
+let tracked = try repository.files(.tracked)
+let untracked = try repository.files(.untracked)
+let excluded = try repository.isIgnored("build/output.o")
+let matches = try repository.search("TODO", in: .workingTree, limit: 20)
+
+var options = DiffOptions()
+options.paths = ["Sources", "Tests"]
+options.excluding = ["Sources/Generated"]
+options.maximumFileSize = 512 * 1024
+options.maximumDiffSize = 128 * 1024
+let stats = try repository.diffStats(.workingTree(), options: options)
+let preview = try repository.diff(.workingTree(), options: options).preview(maximumBytes: 16_384)
+```
+
+`enumerateFiles(.tracked)` visits index paths without building a path array. Return false
+from the closure to stop. Tracked paths include missing files. Working tree discovery
+adds visible untracked paths and skips missing tracked files. Search reads working bytes
+and returns one match per line. Binary files, symlinks and files over the size limit are
+skipped. A match can include a long line. Ignore rules apply to untracked files and are
+not a privacy boundary. Review sensitive paths before sharing any content with a model.
+
+Path filters select literal repository-relative files or directories after rename detection.
+Either name can match and exclusions win. Filters limit output and patch construction.
+A full status scan can still be necessary. Check `stats.binaryPaths`, `stats.omittedPaths`
+and `preview.omittedPaths`. The preview limits UTF-8 bytes including headers and keeps
+complete patches. The diff limits control how much work is done before rendering.
+
+### Isolate a parallel task
+
+```swift
+let branch = try repository.createBranch("agent/fix-parser")
+let tree = try repository.createWorktree(at: newDirectory, branch: branch)
+let isolated = try Repository(at: tree.path)
+```
+
+Choose a new directory with an existing parent. For detached work use
+`createWorktree(at:detachedAt:)` with a commit ID. A new checkout starts at the commit
+without importing local edits. Check `worktrees()` for `branchName` and `isLocked`.
+Checkout supports regular and executable files. Use the same volume for the repository
+and linked checkouts. Stop the task and close its editors before calling
+`repository.removeWorktree(tree)` from another checkout. Removal refuses dirty, locked
+or active checkouts and extra files, including ignored ones. Preserve a detached tip by
+creating a branch at it before removal. Removing a worktree keeps its branch.
+
+### Review and undo one session
+
+```swift
+let baseline = try repository.snapshot(paths: ["Sources", "Tests"])
+// Perform the task, then review both the working and index changes.
+let session = try repository.changes(since: baseline)
+let review = try repository.diff(since: baseline)
+// Only after the user chooses to undo this reviewed session
+try repository.restore(baseline, verifying: session)
+```
+
+An empty path list covers the whole checkout. Keep the snapshot alive until the task ends.
+Only changed working contents need private temporary blobs. The last reference releases
+them. The index and HEAD supply existing Git objects. The comparison requires the same
+checkout and HEAD and covers regular files including visible untracked files. Use
+`diff(since:)` for the working delta because the old bytes may be private to the snapshot.
+`session.index` describes staging changes separately. Restoration checks both deltas
+before writing. It can remove files created during the session. Changes by other tools
+during the session are included too. Use separate worktrees when writers cannot be isolated.
+
+### Stage and commit
+
+```swift
+let unstaged = try repository.changes(.unstaged)
+if let change = unstaged.first {
+    let patch = try repository.patch(for: change)
+    if let block = patch.blocks.first {
+        try repository.stage(block)
+    }
+}
+```
+
+The example stages the first block. In an app let the user choose the block.
+Use `stage(patch.change)` for the entire preview or `stage(selectedChanges)` for one
+transaction over distinct paths. An untracked status entry can lack a content ID.
+Staging that entry reads its current bytes. Stage the preview's change for a stale-content
+check. Refresh the patch after each staged block. Unsupported filters and special files
+fail explicitly. A failed batch may leave unreferenced objects for Git to prune.
+
+```swift
+let staged = try repository.diff(.staged)
+// After reviewing the full staged diff and confirming the identity
+let id = try repository.createCommit(message: "Fix parser", author: signature)
+let recent = try repository.reflog(limit: 10)
+```
+
+The commit includes the **entire index**, including previously staged work.
+Construct a `Signature` with name, email, Unix seconds and time zone offset in minutes.
+The committer defaults to the author. Initial and detached commits are supported.
+Signing, active operations, custom hooks paths and detected executable commit hooks
+are rejected. SwiftGit reads repository and configured user settings, without system
+configuration or environment overrides. Use Git when policy requires external checks.
+For branch history pass a full ref name to `reflog(_:limit:)`.
+
+### Resolve a conflict or set tracked edits aside
+
+```swift
+if let conflict = try repository.conflict(at: "Sources/Parser.swift") {
+    // After reviewing the manual edit on disk
+    try repository.resolveConflict(conflict, using: .workingTree)
+}
+```
+
+Read each available version with `blob(_:)` using the ID from `base`, `ours` or `theirs`.
+Choosing `.ours` or `.theirs` also replaces the working file. An absent side means
+deletion. Manual resolution stages the reviewed bytes, even if markers remain.
+Continue the merge or rebase separately with Git.
+
+```swift
+let saved = try repository.stash(message: "Parser draft", author: signature)
+let stack = try repository.stashes()
+// Back on the same clean commit
+try repository.applyStash(saved)
+```
+
+Stashes save tracked regular files and staging. Untracked files stay in place.
+Apply restores both layers and retains the stash. It requires the original base
+commit and a clean tracked checkout. Use Git for cross-base merges, stashes with
+a third parent, and deleting stash entries.

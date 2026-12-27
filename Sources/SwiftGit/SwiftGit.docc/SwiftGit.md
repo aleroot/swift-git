@@ -1,12 +1,13 @@
 # ``SwiftGit``
 
-Inspect a local git repository, switch branches and restore reviewed changes.
+Inspect a local Git repository, isolate changes and commit reviewed work.
 
 ## Overview
 
-SwiftGit reads git repositories directly. Only branch switches and explicit restores
-write to disk. The library uses no git
-executable, libgit2 or network connection.
+SwiftGit reads and writes local repositories directly. Use worktrees to isolate
+parallel tasks, snapshots to review a session, and staging to select changes before
+committing. Serialize writes with other tools and editor saves. The library uses
+no git executable, libgit2 or network connection.
 
 ```swift
 import SwiftGit
@@ -41,7 +42,17 @@ than one that was just opened.
 - ``DiffTarget``
 - ``DiffOptions``
 - ``RestoreTarget``
+- ``ChangeBlock``
 - ``RestoreBlock``
+- ``DiffStats``
+- ``DiffPreview``
+- ``FileScope``
+- ``SearchMatch``
+- ``RepositorySnapshot``
+- ``SessionChanges``
+- ``ConflictVersions``
+- ``ConflictResolution``
+- ``ReflogEntry``
 
 ### Line-level diffs
 

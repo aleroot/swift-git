@@ -62,3 +62,24 @@ upper bound. A nil commit ID identifies a local edit.
 - `unifiedText` is a Swift `String`: bytes of a file that are not UTF-8 appear as U+FFFD. Paths
   are written as with `core.quotePath=false`, UTF-8 as is, and abbreviated IDs as with
   `--abbrev=7`: seven characters, more when needed to be unambiguous.
+
+## Writes
+
+SwiftGit supports selective staging, restore, session rollback, local branch creation and
+switching, linked worktrees, unsigned commits, conflict resolution and tracked stashes.
+See [Agent workflows](USAGE.md#agent-workflows) for examples and safety constraints.
+
+| Operation | Scope |
+|---|---|
+| Stage | Regular files, executable bits, additions, deletions and individual text blocks. Select both paths of a move from the unstaged list. |
+| Branches and worktrees | Existing commits and local branches. No remote tracking setup. Changed checkout files must be regular files. |
+| Snapshot | Temporary, scoped to one checkout and HEAD. Includes visible untracked regular files. Private blobs are removed when the snapshot is released. |
+| Commit | Entire index, initial or single-parent commit. No signing, hooks or merge continuation. |
+| Reflog | HEAD or a full ref name. Commit and stash writes use explicit signatures. Branch creation and switching use a configured identity when available. |
+| Conflict | Regular files and deletions. The caller must review the resolution and finish the operation separately. |
+| Stash | Save tracked changes, list entries and apply a two-parent stash on its original clean base, retaining the stash. |
+
+Use Git for external filters, unsupported conversions, signing policies and network operations.
+A multi-file operation requires a filesystem with exclusive rename and exchange support.
+It can fail across volumes. On disk, recovery from process termination may require manual
+inspection of temporary files and locks.

@@ -11,8 +11,8 @@
 </p>
 
 swift-git reads status, diffs, history, branches and revisions straight from disk.
-It writes only when you [switch local branches](docs/USAGE.md#switch-local-branches)
-or [restore a reviewed change](docs/USAGE.md#restore-a-reviewed-change).
+[Agent workflows](docs/USAGE.md#agent-workflows) include isolated worktrees, private
+session snapshots, selective staging, local commits, conflict resolution and stashes.
 It uses the system’s libz and CryptoKit.
 It runs no git processes and makes no network requests.
 
@@ -52,6 +52,9 @@ targets: [
 ```
 
 Requires Swift 6.4 (Xcode 27.3) and macOS 27.3 or later.
+
+The agent APIs described below are on the development branch. When using a release,
+check that it contains the APIs you need.
 
 ## Usage
 
