@@ -13,10 +13,13 @@ extension Repository {
             var options = DiffOptions()
             options.detectRenames = false
             options.includeUntracked = false
-            let staged = try changes(.staged, options: options)
+            let baseTree = try objects.node(base).treeID
+            let staged = try differ.changes(from: baseTree, to: index)
             let unstaged = try changes(.unstaged, options: options)
             guard !staged.isEmpty || !unstaged.isEmpty else { throw .unsupported("nothing to stash") }
-            let working = try changes(.workingTree(), options: options)
+            let config = configuration()
+            guard let (directory, filter) = workingTree(config) else { throw .bareRepository }
+            let root = try Self.physical(directory)
             let store = try writableObjects()
             let indexTree = try store.writeTree(index, objects: objects)
             let indexCommit = try store.writeCommit(
@@ -31,14 +34,16 @@ extension Repository {
                 try Self.validate(name)
                 let range = try index.check(name, expected: change.old)
                 if let new = change.new {
-                    guard new.mode.kind == .blob, let root = layout.workingDirectory else {
+                    guard new.mode == .blob || new.mode == .executable else {
                         throw .unsupported("stash of \(name)")
                     }
-                    let path = try Self.physical(root) + "/" + name
-                    guard FileDescriptor(opening: path, flags: O_NOFOLLOW_ANY) != nil,
+                    try validateCheckout(name, config: config, filter: filter)
+                    let path = root + "/" + name
+                    guard let info = try AtomicFile.original(at: path), info.st_size <= Inflater.maximumSize,
                         let bytes = try FileSystem.contents(of: path, noFollow: true),
-                        try store.write(bytes, as: .blob) == new.id
+                        ObjectHasher.id(of: .blob, content: bytes, algorithm: objectFormat) == new.id
                     else { throw .staleChange(path: name) }
+                    _ = try store.write(bytes, as: .blob)
                 }
                 edits.append(.init(path: name, positions: range, replacement: change.new))
             }
@@ -55,6 +60,9 @@ extension Repository {
                 guard case .direct(let tip) = previous.target else { throw .unsupported("symbolic stash") }
                 old = tip
             }
+            // Reset only the bytes saved above. A second working scan could include a
+            // later edit that the stash would then overwrite without recording it.
+            let working = try differ.changes(from: baseTree, to: tree)
             try prepareStash(transaction, index: index, staged: staged, working: working, reverse: true)
             try transaction.apply()
             guard try head().commitID == base else { throw .staleChange(path: "HEAD") }
@@ -77,8 +85,9 @@ extension Repository {
             options.includeUntracked = false
             options.detectRenames = false
             guard try status(options: options).isClean else { throw .unsupported("dirty worktree") }
-            let staged = try changes(.between(base, saved.parentIDs[1]), options: options)
-            let working = try changes(.between(base, id), options: options)
+            let baseTree = try objects.node(base).treeID
+            let staged = try differ.changes(from: baseTree, to: objects.node(saved.parentIDs[1]).treeID)
+            let working = try differ.changes(from: baseTree, to: saved.treeID)
             try prepareStash(transaction, index: index, staged: staged, working: working, reverse: false)
             try transaction.apply()
             guard try head().commitID == base else { throw .staleChange(path: "HEAD") }
