@@ -125,6 +125,16 @@ extension Repository {
         try Self.validate(ref)
         let git = try Self.physical(layout.gitDirectory)
         let common = try Self.physical(layout.commonDirectory)
+        // A symbolic checkout writes two reflogs. Keep HEAD stable while updating its branch.
+        let headLock: AtomicFile?
+        if logHead && ref != "HEAD" {
+            headLock = try AtomicFile(git + "/HEAD", lock: true)
+            guard try references.reference(named: "HEAD")?.target == .symbolic(ref) else {
+                throw .staleChange(path: "HEAD")
+            }
+        } else {
+            headLock = nil
+        }
         let base = ref == "HEAD" ? git : common
         let path = base + "/" + ref
         try Self.ensureDirectory(FileSystem.parent(of: path), below: base)
@@ -154,6 +164,7 @@ extension Repository {
         }
         do throws(GitError) {
             try logs.apply()
+            try headLock?.validate(replacing: nil)
             try lock.publish(replacing: original, synchronize: true)
         } catch {
             try logs.undo()

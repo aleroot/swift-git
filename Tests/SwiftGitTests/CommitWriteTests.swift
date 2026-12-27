@@ -49,3 +49,24 @@ extension CommitWriteTests {
         #expect(try f.git("rev-parse", "HEAD") == id.hex)
     }
 }
+
+extension CommitWriteTests {
+    @Test func respectsHeadLockDuringSymbolicCommit() throws {
+        let f = try Fixture()
+        defer { f.cleanUp() }
+        try f.commit("base")
+        try f.write("a", "new")
+        try f.git("add", "a")
+        let repo = try f.open()
+        let original = try repo.head()
+        let log = try repo.reflog()
+        let author = Signature(name: "Test", email: "test@example.com", timestamp: 1700000000, timeZoneOffsetMinutes: 0)
+        try f.write(".git/HEAD.lock", "busy")
+        #expect(throws: GitError.self) { try repo.createCommit(message: "busy", author: author) }
+        #expect(try repo.head() == original)
+        #expect(try repo.reflog() == log)
+        try f.remove(".git/HEAD.lock")
+        try repo.createCommit(message: "ready", author: author)
+        #expect(try repo.head() != original)
+    }
+}
