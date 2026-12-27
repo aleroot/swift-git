@@ -29,7 +29,14 @@ Reftable reference storage, split indexes, sparse indexes and unknown repository
 Not applied: content filters that run a program (`filter` drivers other than LFS,
 `working-tree-encoding`), user-defined attribute macros, `includeIf` with `hasconfig`,
 replace references and grafts. An fsmonitor hook is not asked which files changed: the files are
-looked at. Not produced: function names in hunk headers, copy detection, blame.
+looked at. Not produced: function names in hunk headers, copy detection.
+
+`Repository.blame` follows whole-file renames and merge parents. It uses the library's
+diff alignment, so repeated lines can have a different origin from Git. It does not
+track moved or copied blocks. Supply editor bytes in repository form to
+`Blame.applying(contents:)`. Both calls reject binary files and inputs over 100,000
+lines or the configured diff file limits. Ranges are one-based and exclude the
+upper bound. A nil commit ID identifies a local edit.
 
 ## Where it differs from the `git` command
 

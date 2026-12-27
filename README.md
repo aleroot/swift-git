@@ -41,7 +41,7 @@ print(diff.unifiedText)                           // in `git diff` format, for a
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/aleroot/swift-git", from: "0.1.2"),
+    .package(url: "https://github.com/aleroot/swift-git", from: "0.1.3"),
 ],
 targets: [
     .target(name: "MyApp", dependencies: [
@@ -77,6 +77,11 @@ let main = try repository.resolve("main")
 if let tip = head.commitID, let base = try repository.mergeBase(main, tip) {
     let counts = try repository.aheadBehind(local: tip, upstream: main)
     let branchChanges = try repository.changes(.workingTree(base: base))
+}
+
+// Attribute lines at HEAD and reuse the result after edits
+if let blame = try repository.blame(path: "Sources/App/Main.swift") {
+    for hunk in blame.hunks { print(hunk.lines, hunk.originalPath, hunk.originalLines) }
 }
 
 // History
@@ -122,7 +127,7 @@ Linux, memory, and how to repeat the measurements: [docs/BENCHMARKS.md](docs/BEN
 ## Limitations
 
 Reftable, split indexes and sparse indexes throw `GitError.unsupported`. Content filters other than
-Git LFS, replace references, grafts and blame are not supported. The full list, and the few places
+Git LFS, replace references, and grafts are not supported. The full list, and the few places
 where results differ from git's, are in [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
 
 ## Documentation

@@ -250,7 +250,7 @@ private struct Painter {
 /// Walking the history of a path asks the same question of every commit. Most commits leave
 /// most directories alone, so the answer is remembered per directory tree: only the trees that
 /// actually changed on the way down to the path are read.
-private struct PathLookup {
+struct PathLookup {
     struct Entry: Equatable {
         let id: ObjectID
         let mode: FileMode
