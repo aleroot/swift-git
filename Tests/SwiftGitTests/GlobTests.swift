@@ -59,11 +59,17 @@ private func matches(_ pattern: String, _ text: String, isPathname: Bool = true,
     @Test func pathologicalPatternsStayFast() {
         let pattern = String(repeating: "*a", count: 40) + "b"
         let text = String(repeating: "a", count: 4000)
-        let clock = ContinuousClock()
-        let elapsed = clock.measure {
-            for _ in 0..<20 { #expect(!matches(pattern, text)) }
-        }
-        #expect(elapsed < .seconds(2))
+        #expect(!matches(pattern, text))
+        #expect(matches(pattern, text + "b"))
+
+        // Sanitizers instrument every byte access. Keep the same adversarial input
+        // in debug builds and enforce the latency budget on optimized code in CI.
+        #if !DEBUG
+            let elapsed = ContinuousClock().measure {
+                for _ in 0..<20 { #expect(!matches(pattern, text)) }
+            }
+            #expect(elapsed < .seconds(2))
+        #endif
     }
 
     /// Git's own table, `t/t3070-wildmatch.sh`: 190 pattern and text pairs in four modes.

@@ -2,7 +2,9 @@
 
 ```bash
 swift test                # debug
-swift test -c release     # optimized code
+swift test -c release     # optimized code, including the glob latency budget
+swift test --sanitize=thread
+swift test --sanitize=address
 
 # Cross-check real repositories as well; nothing is written to them.
 SWIFTGIT_REAL_REPOS=/path/to/repository:/path/to/another swift test -c release
