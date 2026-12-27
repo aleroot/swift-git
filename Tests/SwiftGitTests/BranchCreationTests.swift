@@ -6,11 +6,15 @@ import Testing
         let f = try Fixture()
         defer { f.cleanUp() }
         try f.commit("base")
+        try f.git("config", "user.name", "Test")
+        try f.git("config", "user.email", "test@example.com")
         let repo = try f.open()
         let branch = try repo.createBranch("agent/task")
         #expect(try repo.head().branchName == "main")
         #expect(try f.git("rev-parse", branch.name) == branch.tip.hex)
         try repo.switchBranch(to: branch)
+        #expect(try repo.reflog().first?.message == "checkout: moving from main to agent/task")
+        #expect(try repo.reflog(branch.referenceName).first?.newID == branch.tip)
         try f.git("pack-refs", "--all")
         for invalid in ["main", "agent", "agent/task", "main/nested", "../HEAD", "bad.lock", "HEAD", "-foo"] {
             #expect(throws: GitError.self) { try repo.createBranch(invalid) }

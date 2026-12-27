@@ -11,23 +11,19 @@ extension Repository {
         let currentTip = try head().commitID
         guard let tip = start ?? currentTip else { throw .referenceNotFound("HEAD") }
         _ = try objects.node(tip)
-        let common = try Self.physical(layout.commonDirectory)
-        let path = common + "/" + ref
         for slash in name.utf8.indices where name.utf8[slash] == 47 {
             let prefix = "refs/heads/" + String(decoding: name.utf8[..<slash], as: UTF8.self)
             guard try references.reference(named: prefix) == nil else { throw .unsupported("branch prefix in use") }
         }
-        try Self.ensureDirectory(FileSystem.parent(of: path), below: common)
-        let lock = try AtomicFile(path, lock: true, creationMode: 0o644)
         guard try references.reference(named: ref) == nil,
             try references.references(withPrefix: ref + "/").isEmpty
         else {
             throw .unsupported("branch already exists or contains other branches: \(name)")
         }
-        let bytes = Array((tip.hex + "\n").utf8)
-        try lock.write(bytes.span)
         let current = try references.reference(named: "HEAD")?.target == .symbolic(ref)
-        try lock.publish(replacing: nil, synchronize: true)
+        try publishReference(
+            ref, replacing: nil, with: tip, signer: configuredSigner(),
+            message: "branch: Created from " + (start?.hex ?? "HEAD"), logHead: current)
         return Branch(name: name, referenceName: ref, kind: .local, tip: tip, isCurrent: current, upstream: nil)
     }
 

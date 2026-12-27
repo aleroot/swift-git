@@ -71,6 +71,13 @@ extension Repository {
             try checkout.prepareIndex(
                 index, edits: edits, path: indexPath, original: indexStamp, algorithm: objectFormat)
         }
+        if let signer = configuredSigner() {
+            try Self.ensureDirectory(git + "/logs", below: git)
+            let message =
+                "checkout: moving from \(source.branchName ?? old.hex) to \(target.dropFirst("refs/heads/".count))"
+            let entry = "\(old.hex) \(tip.hex) \(try signer.gitIdentity())\t\(message)\n"
+            try checkout.append(Array(entry.utf8), to: git + "/logs/HEAD")
+        }
         let contents = Array("ref: \(target)\n".utf8)
         try headLock.write(contents.span)
         try indexLock.validate(replacing: indexStamp)
