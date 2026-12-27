@@ -148,6 +148,27 @@ file against every deleted one run in parallel.
 `diff(_:)` builds the patches of different files on different cores, and `unifiedText` writes
 them the same way.
 
+## Applying patches
+
+`UnifiedPatch` reads one file section at a time. It decodes the next line on
+demand and keeps each hunk as two byte sequences. The matcher advances a cursor
+through the original file, searching outward from each expected line and trying
+the forward candidate first. Consumed ranges stay behind the cursor. The output
+consists of unchanged spans interleaved with replacement bytes.
+
+Check and apply share path, size and preimage validation. Only apply prepares
+replacements in the private `FileTransaction` directory. The transaction verifies
+the original file stamps before installation and saves preimages until all
+replacements succeed. The patch never goes through the object database.
+
+## File search
+
+`FileSearch` reads paths from `enumerateFiles` in bounded batches. Each worker
+scans a single file, and the caller combines results in path order before
+requesting another batch. Searches with context use one file at a time and
+cache up to 256 decoded context lines per file. The result size still depends
+on line length, context and the requested limit.
+
 ## Patterns
 
 Ignore and attribute patterns are compiled once per file. Plain names and `*.extension` are

@@ -17,7 +17,7 @@ public struct Reference: Sendable, Hashable {
     }
 }
 
-/// Read access to a reference back end. `FilesReferenceStore` is the classic
+/// Access to a reference back end. `FilesReferenceStore` is the classic
 /// loose + packed layout; a reftable reader would be another conformance.
 protocol ReferenceStore: Sendable {
     /// Exact spelling is required before writing a symbolic HEAD.
@@ -25,9 +25,16 @@ protocol ReferenceStore: Sendable {
     func reference(named name: String) throws(GitError) -> Reference?
     /// All references whose name starts with `prefix` (which must start with `refs/`), sorted by name.
     func references(withPrefix prefix: String) throws(GitError) -> [Reference]
+    /// Remove a local branch, loose and packed. A tip other than `tip` fails with `staleChange`.
+    func deleteBranch(
+        named name: String, expecting tip: ObjectID, validate: () throws(GitError) -> Void) throws(GitError)
 }
 
 extension ReferenceStore {
+    func deleteBranch(named name: String, expecting tip: ObjectID) throws(GitError) {
+        try deleteBranch(named: name, expecting: tip) {}
+    }
+
     /// Follows symbolic references from `name`.
     /// - Returns: the final reference name and the object it points at (`nil`
     ///   for a branch that has no commit yet), or `nil` when `name` does not exist.
@@ -105,6 +112,87 @@ final class FilesReferenceStore: ReferenceStore {
             byName[name] = Reference(name: name, target: .direct(id))
         }
         return byName.values.sorted { pathPrecedes($0.name, $1.name) }
+    }
+
+    /// The caller creates the leading directories of the loose path. Both ref locks are held
+    /// while the tip is re-read, so a concurrent writer cannot move it between check and deletion.
+    func deleteBranch(
+        named name: String, expecting tip: ObjectID, validate: () throws(GitError) -> Void
+    ) throws(GitError) {
+        guard name.hasPrefix("refs/heads/"), Self.isSafe(name) else { throw .unsupported("expected a local branch") }
+        guard let resolved = realpath(commonDirectory, nil) else { throw .io(path: commonDirectory, code: errno) }
+        defer { free(resolved) }
+        let common = String(cString: resolved)
+        let path = FileSystem.join(common, name)
+        let looseLock = try AtomicFile(path, lock: true)
+        let packedPath = FileSystem.join(common, "packed-refs")
+        let packedLock = try AtomicFile(packedPath, lock: true, creationMode: 0o644)
+        let packedOriginal = try AtomicFile.original(at: packedPath)
+        // A best-effort listing or cached value cannot decide a deletion. Read both
+        // stores under their locks, even when the loose ref shadows the packed tip.
+        var info = stat()
+        let looseOriginal: stat?
+        if lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR {
+            looseOriginal = nil
+        } else {
+            looseOriginal = try AtomicFile.original(at: path)
+        }
+        if looseOriginal != nil {
+            guard try localBranchTip(named: name) == tip,
+                let bytes = try FileSystem.contents(of: path, noFollow: true),
+                String(decoding: bytes, as: UTF8.self).trimmingWhitespace() == tip.hex
+            else { throw .staleChange(path: name) }
+        }
+        var packedTip: ObjectID?
+        if packedOriginal != nil {
+            guard let bytes = try FileSystem.contents(of: packedPath, noFollow: true) else {
+                throw .io(path: packedPath, code: ENOENT)
+            }
+            // Locate the exact byte range and stream the two retained spans into
+            // the lock. Avoid splitting or copying a large packed-refs file.
+            var removed: Range<Int>?
+            var start = 0
+            var checkpoint = CancellationCheckpoint(every: 256)
+            while start < bytes.count {
+                try checkpoint.step()
+                let end = bytes[start...].firstIndex(of: 10) ?? bytes.count
+                let line = bytes[start..<end]
+                let next = min(end + 1, bytes.count)
+                if line.first == UInt8(ascii: "^"), let range = removed, start == range.upperBound {
+                    removed = range.lowerBound..<next
+                } else if line.first != UInt8(ascii: "#"), let space = line.firstIndex(of: 32),
+                    line[(space + 1)...].elementsEqual(name.utf8)
+                {
+                    guard packedTip == nil, let id = ObjectID(hex: String(decoding: line[..<space], as: UTF8.self))
+                    else { throw .corrupted("invalid packed branch") }
+                    packedTip = id
+                    removed = start..<next
+                }
+                start = next
+            }
+            if let removed {
+                try packedLock.write(bytes.span.extracting(..<removed.lowerBound))
+                try packedLock.write(bytes.span.extracting(removed.upperBound...))
+            }
+        }
+        guard looseOriginal != nil || packedTip == tip else { throw .staleChange(path: name) }
+        try validate()
+        try looseLock.validate(replacing: looseOriginal)
+        try Cancellation.check()
+        if packedTip != nil {
+            try packedLock.publish(replacing: packedOriginal, synchronize: true)
+            packed.withLock { $0 = PackedReferences() }
+        }
+        // Once the packed entry is gone, finish without a cancellation point. A
+        // failing unlink still leaves the original visible loose tip intact.
+        if looseOriginal != nil { try looseLock.removeOriginal() }
+        // Keep the ref locked through log removal so a newly recreated branch
+        // cannot lose its log. Never follow a symlink in a log directory.
+        let log = common + "/logs/" + name
+        if let directory = FileDescriptor(opening: FileSystem.parent(of: log), flags: O_DIRECTORY | O_NOFOLLOW_ANY) {
+            _ = unlinkat(directory.rawValue, String(decoding: name.utf8.split(separator: 47).last!, as: UTF8.self), 0)
+        }
+        withExtendedLifetime(looseLock) {}
     }
 
     private func collectLoose(

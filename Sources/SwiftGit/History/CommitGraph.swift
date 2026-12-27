@@ -12,11 +12,25 @@ struct CommitGraph {
     ///   followed. A change that was made on a side branch and did not survive the merge is
     ///   therefore not history.
     func log(from starts: [ObjectID], limit: Int?, touching path: String?) throws(GitError) -> [Commit] {
+        try log(from: starts, limit: limit, touching: path, matching: nil)
+    }
+
+    /// The one walk behind both entry points. `filter` keeps only the commits that match;
+    /// `limit` counts what is kept. Date bounds read the committer time the walk already has,
+    /// so a date-only filter still decodes the kept commits on several cores afterwards; an
+    /// author or message constraint decodes during the walk, because only the text decides.
+    func log(
+        from starts: [ObjectID], limit: Int?, touching path: String?, matching filter: LogFilter?
+    ) throws(GitError) -> [Commit] {
+        let filter = filter.flatMap { $0.isEmpty ? nil : $0 }
         var table = CommitTable(objects: objects, shallow: shallow)
         var queue = PriorityQueue<Visit>()
         var queued: Set<Int> = []
         var lookup = path.map { PathLookup(objects: objects, hashLength: differ.hashLength, path: $0) }
         var found: [ObjectID] = []
+        // Commits already decoded to test the filter, aligned with `found`; only allocated
+        // when a text constraint decodes during the walk, so the fast path carries no extra.
+        var decoded: [Commit?]? = filter?.decodesDuringWalk == true ? [] : nil
 
         func enqueue(_ slot: Int) {
             guard queued.insert(slot).inserted else { return }
@@ -40,14 +54,27 @@ struct CommitGraph {
                 // Different from every parent; a commit without parents introduces what it has.
                 if node.parentIDs.isEmpty, current == nil { continue }
             }
-            found.append(table.ids[next.slot])
-            if let limit, found.count >= limit { break }
+            var keep = true
+            if let since = filter?.since, node.time < since { keep = false }
+            if let until = filter?.until, node.time > until { keep = false }
+            var commit: Commit?
+            if keep, let filter, filter.decodesDuringWalk {
+                let id = table.ids[next.slot]
+                let candidate = try Commit(id: id, data: objects.object(id, as: .commit, once: true).data)
+                if filter.matches(candidate) { commit = candidate } else { keep = false }
+            }
+            if keep {
+                found.append(table.ids[next.slot])
+                decoded?.append(commit)
+                if let limit, found.count >= limit { break }
+            }
             for parent in node.parentIDs { enqueue(try table.slot(of: parent)) }
         }
-        // The walk decided which commits; their names and messages are decoded on several cores.
+        // What the walk did not decode already is decoded on several cores.
         let isLong = found.count > 1000
-        return try Parallel.map(found.count, minimumPerWorker: 64) { (item) throws(GitError) in
-            try Commit(id: found[item], data: objects.object(found[item], as: .commit, once: isLong).data)
+        return try Parallel.map(found.count, minimumPerWorker: 64) { (item) throws(GitError) -> Commit in
+            if let commit = decoded?[item] { return commit }
+            return try Commit(id: found[item], data: objects.object(found[item], as: .commit, once: isLong).data)
         }
     }
 

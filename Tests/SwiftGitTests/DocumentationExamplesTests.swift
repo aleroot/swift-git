@@ -141,4 +141,91 @@ import Testing
         }
         #expect(patch.hunks.map(\.header) == ["@@ -1 +1,3 @@"])
     }
+
+    /// The agent workflows of docs/USAGE.md: search options, patch apply, worktree
+    /// integration, batch restore, amend and log filters.
+    @Test func agentWorkflows() throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let original = "func parse() {}\n// TODO: fix\n"
+        try fixture.write("Sources/Parser.swift", original)
+        try fixture.write("Sources/Generated/Out.swift", "// TODO: generated\n")
+        try fixture.commit("base")
+        let repository = try Repository(at: URL(fileURLWithPath: fixture.path), environment: .isolated)
+        let signature = Signature(
+            name: "Agent", email: "agent@example.com", timestamp: 1_700_000_000, timeZoneOffsetMinutes: 0)
+
+        // Discover files with the agent's grep.
+        var search = SearchOptions()
+        search.isRegex = true
+        search.ignoresCase = true
+        search.paths = ["Sources"]
+        search.excluding = ["Sources/Generated"]
+        search.contextLines = 2
+        search.limit = 50
+        let hits = try repository.search("func\\s+parse", options: search)
+        #expect(hits.matches.map(\.path) == ["Sources/Parser.swift"])
+        search.mode = .filesWithMatches
+        let names = try repository.search("TODO", options: search).files.map(\.path)
+        #expect(names == ["Sources/Parser.swift"])
+
+        // Apply a reviewed patch: check writes nothing, apply lands it, reverse undoes it.
+        let edited = "func parse() { try run() }\n// TODO: fix\n"
+        try fixture.write("Sources/Parser.swift", edited)
+        let patch = try repository.diff(.unstaged).unifiedText
+        try fixture.write("Sources/Parser.swift", original)
+        var check = ApplyOptions()
+        check.check = true
+        try repository.apply(patch, options: check)
+        #expect(try String(contentsOfFile: fixture.path + "/Sources/Parser.swift", encoding: .utf8) == original)
+        try repository.apply(patch)
+        #expect(try String(contentsOfFile: fixture.path + "/Sources/Parser.swift", encoding: .utf8) == edited)
+        var undo = ApplyOptions()
+        undo.reverse = true
+        try repository.apply(patch, options: undo)
+        #expect(try String(contentsOfFile: fixture.path + "/Sources/Parser.swift", encoding: .utf8) == original)
+
+        // Isolate a parallel task, then integrate it without a Git process.
+        let branch = try repository.createBranch("agent/fix-parser")
+        let tree = try repository.createWorktree(
+            at: URL(fileURLWithPath: fixture.path + "-tree"), branch: branch)
+        defer { try? FileManager.default.removeItem(atPath: fixture.path + "-tree") }
+        let isolated = try Repository(at: tree.path, environment: .isolated)
+        try edited.write(toFile: tree.path.path + "/Sources/Parser.swift", atomically: true, encoding: .utf8)
+        let change = try #require(isolated.changes(.unstaged).first { $0.path == "Sources/Parser.swift" })
+        try isolated.stage(change)
+        let id = try isolated.createCommit(message: "Fix parser", author: signature)
+        try repository.mergeFastForward(to: "agent/fix-parser")
+        #expect(try repository.head().commitID == id)
+        try repository.removeWorktree(tree)
+        try repository.deleteBranch("agent/fix-parser")
+
+        // Undo a set of changes: discard the working edit, then unstage the rest.
+        try fixture.write("Sources/Parser.swift", "staged edit\n")
+        try fixture.git("add", "Sources/Parser.swift")
+        try fixture.write("Sources/Parser.swift", "staged edit\nworking edit\n")
+        try repository.restore(
+            repository.changes(.unstaged).filter { $0.kind != .untracked }, in: .workingTree)
+        #expect(try String(contentsOfFile: fixture.path + "/Sources/Parser.swift", encoding: .utf8) == "staged edit\n")
+        try repository.restore(repository.changes(.staged), in: .index)
+        // Unstaging keeps the working file: it is now an unstaged edit against HEAD again.
+        #expect(try repository.changes(.staged).isEmpty)
+        #expect(try repository.changes(.unstaged).map(\.path) == ["Sources/Parser.swift"])
+
+        // Amend the last commit and search history.
+        try fixture.write("Sources/Parser.swift", "amended\n")
+        try fixture.git("add", "-A")
+        let fixed = try repository.createCommit(
+            message: "Fix parser (reviewed)", author: signature, amend: true)
+        #expect(try repository.commit(fixed).parentIDs.count == 1)
+        #expect(try repository.commit(fixed).summary == "Fix parser (reviewed)")
+        #expect(
+            try repository.blob(at: "Sources/Parser.swift", in: fixed).map { String(decoding: $0, as: UTF8.self) }
+                == "amended\n")
+        var filter = LogFilter()
+        filter.message = "parser"
+        filter.since = 1_700_000_000
+        let recent = try repository.log(limit: 20, matching: filter)
+        #expect(recent.map(\.id) == [fixed])
+    }
 }

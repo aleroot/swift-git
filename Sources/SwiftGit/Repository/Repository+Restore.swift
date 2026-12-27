@@ -20,9 +20,32 @@ extension Repository {
         try restore(block.change, block: block, in: target)
     }
 
-    private func restore(_ change: FileChange, block: ChangeBlock?, in target: RestoreTarget) throws(GitError) {
+    /// Restores a set of distinct paths in one transaction. An empty array is a no-op.
+    /// Every change is verified before anything is written: a stale selection leaves the
+    /// whole batch untouched. Pass unstaged changes for the working tree or staged changes
+    /// for the index, exactly as for a single restore.
+    public func restore(_ changes: [FileChange], in target: RestoreTarget) throws(GitError) {
+        guard !changes.isEmpty else { return }
         try Cancellation.check()
         guard let root = layout.workingDirectory else { throw .bareRepository }
+        let indexPath = FileSystem.join(try Self.physical(layout.gitDirectory), "index")
+        // Serialize both destinations with Git. A working restore never publishes the lock file.
+        let lock = try AtomicFile(indexPath, lock: true)
+        let original = try AtomicFile.original(at: indexPath)
+        let index = try readIndex()
+        try index.validateForRestore(algorithm: objectFormat)
+        switch target {
+        case .workingTree:
+            guard let original else { throw .staleChange(path: changes[0].path) }
+            try restoreWorking(changes, root: root, lock: lock, index: index, indexStamp: original)
+        case .index:
+            try unstage(changes, index: index, lock: lock)
+            try lock.publish(replacing: original)
+        }
+    }
+
+    /// The checks every restored change must pass, shared by single and batch restores.
+    private func validateRestore(_ change: FileChange) throws(GitError) {
         try Self.validate(change.path)
         if let source = change.oldPath { try Self.validate(source) }
         guard change.kind != .conflicted, change.kind != .untracked, change.kind != .typeChanged,
@@ -32,6 +55,12 @@ extension Repository {
             guard version.mode == .blob || version.mode == .executable, version.id?.byteCount == objectFormat.byteCount
             else { throw .unsupported("restore requires a tracked regular file") }
         }
+    }
+
+    private func restore(_ change: FileChange, block: ChangeBlock?, in target: RestoreTarget) throws(GitError) {
+        try Cancellation.check()
+        guard let root = layout.workingDirectory else { throw .bareRepository }
+        try validateRestore(change)
         let indexPath = FileSystem.join(try Self.physical(layout.gitDirectory), "index")
         // Serialize both destinations with Git. A working restore never publishes the lock file.
         let lock = try AtomicFile(indexPath, lock: true)
@@ -123,13 +152,58 @@ extension Repository {
         _ change: FileChange, block: ChangeBlock?, index: GitIndex, lock: borrowing AtomicFile
     ) throws(GitError) {
         let tip = try head().commitID
-        let name = change.path
-        let source = change.oldPath ?? name
         let tree = try tip.map { (id) throws(GitError) in try objects.peel(id, to: .tree) }
         func version(_ path: String) throws(GitError) -> FileVersion? {
             guard let tree, let entry = try differ.entry(at: path, in: tree) else { return nil }
             return FileVersion(mode: entry.mode, id: entry.id, source: .objectDatabase)
         }
+        let edits = try unstageEdits(change, block: block, index: index, version: version)
+        try index.write(edits, to: lock, algorithm: objectFormat)
+        guard try head().commitID == tip else { throw .staleChange(path: change.path) }
+    }
+
+    /// Unstage a batch of distinct paths with one index write. The caller publishes the lock.
+    private func unstage(
+        _ changes: [FileChange], index: GitIndex, lock: borrowing AtomicFile
+    ) throws(GitError) {
+        let tip = try head().commitID
+        let tree = try tip.map { (id) throws(GitError) in try objects.peel(id, to: .tree) }
+        func version(_ path: String) throws(GitError) -> FileVersion? {
+            guard let tree, let entry = try differ.entry(at: path, in: tree) else { return nil }
+            return FileVersion(mode: entry.mode, id: entry.id, source: .objectDatabase)
+        }
+        var edits: [GitIndex.Edit] = []
+        for change in changes {
+            try Cancellation.check()
+            try validateRestore(change)
+            edits.append(contentsOf: try unstageEdits(change, block: nil, index: index, version: version))
+        }
+        edits.sort { pathPrecedes($0.path, $1.path) }
+        try checkDistinctPaths(edits.map(\.path))
+        try index.write(edits, to: lock, algorithm: objectFormat)
+        guard try head().commitID == tip else { throw .staleChange(path: changes[0].path) }
+    }
+
+    /// Reject a repeated path or one contained in another selected directory, in either order.
+    private func checkDistinctPaths(_ paths: [String]) throws(GitError) {
+        var seen = Set<String>()
+        for path in paths.sorted(by: pathPrecedes) {
+            guard seen.insert(path).inserted else { throw .unsupported("duplicate path: \(path)") }
+            for slash in path.utf8.indices where path.utf8[slash] == 47 {
+                if seen.contains(String(decoding: path.utf8[..<slash], as: UTF8.self)) {
+                    throw .unsupported("overlapping paths")
+                }
+            }
+        }
+    }
+
+    /// The index edits that unstage one change, without writing or publishing them.
+    private func unstageEdits(
+        _ change: FileChange, block: ChangeBlock?, index: GitIndex,
+        version: (String) throws(GitError) -> FileVersion?
+    ) throws(GitError) -> [GitIndex.Edit] {
+        let name = change.path
+        let source = change.oldPath ?? name
         guard try version(source) == change.old else { throw .staleChange(path: source) }
         let range = try index.check(name, expected: change.new)
         if block == nil || change.new == nil, let id = change.old?.id {
@@ -138,13 +212,12 @@ extension Repository {
                 throw .unexpectedObjectType(id: id, expected: .blob, actual: object.type)
             }
         }
-        var edits: [GitIndex.Edit]
         if change.kind == .renamed {
             guard block == nil, change.old != nil, change.new != nil, try version(name) == nil else {
                 throw .unsupported("partial rename or occupied destination")
             }
             let previous = try index.check(source, expected: nil)
-            edits = [
+            return [
                 .init(path: name, positions: range, replacement: nil),
                 .init(path: source, positions: previous, replacement: change.old),
             ].sorted { pathPrecedes($0.path, $1.path) }
@@ -158,10 +231,43 @@ extension Repository {
                 let id = try restoredBlob(block, old: old, new: new)
                 replacement = FileVersion(mode: mode, id: id, source: .objectDatabase)
             }
-            edits = [.init(path: name, positions: range, replacement: replacement)]
+            return [.init(path: name, positions: range, replacement: replacement)]
         }
-        try index.write(edits, to: lock, algorithm: objectFormat)
-        guard try head().commitID == tip else { throw .staleChange(path: name) }
+    }
+
+    /// Restore a batch of working files: prepare every replacement first, then publish them
+    /// together, rolling back if any publication fails. The index lock only serializes writers.
+    private func restoreWorking(
+        _ changes: [FileChange], root: String, lock: borrowing AtomicFile, index: GitIndex, indexStamp: stat
+    ) throws(GitError) {
+        let config = configuration()
+        guard let filter = workingTree(config)?.filter else { throw .bareRepository }
+        let trust = config.bool("core", "filemode") ?? true
+        // Reject a repeated or directory-overlapping selection before preparing any file.
+        try checkDistinctPaths(changes.map(\.path))
+        let checkout = try FileTransaction(root: try Self.physical(root), git: try Self.physical(layout.gitDirectory))
+        defer { checkout.cleanUp() }
+        for change in changes {
+            try Cancellation.check()
+            try validateRestore(change)
+            guard let old = change.old, old.id != nil, change.oldPath == nil,
+                change.new == nil || change.new?.source == .workingTree,
+                FileChange(path: change.path, old: old, new: change.new) == change
+            else { throw .unsupported("expected an unstaged change") }
+            _ = try index.check(change.path, expected: change.old)
+            try validateCheckout(change.path, config: config, filter: filter)
+            // The working file is the preimage; the index version is what goes back.
+            guard let reverse = FileChange(path: change.path, old: change.new, new: change.old) else { continue }
+            try checkout.prepare(reverse, repository: self, trustMode: trust)
+        }
+        try lock.validate(replacing: indexStamp)
+        do throws(GitError) {
+            try checkout.apply()
+            try lock.validate(replacing: nil)
+        } catch {
+            try checkout.undo()
+            throw error
+        }
     }
 
     private func restoredBlob(_ block: ChangeBlock, old: ObjectID, new: ObjectID) throws(GitError) -> ObjectID {

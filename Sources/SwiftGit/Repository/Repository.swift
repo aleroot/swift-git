@@ -179,6 +179,20 @@ public final class Repository: Sendable {
         }
     }
 
+    /// Like `log(from:limit:path:)`, keeping only the commits that match `filter`.
+    /// `limit` counts the commits that match, not the commits walked. Path simplification
+    /// happens first, exactly as without a filter; the filter then applies to what is left.
+    public func log(
+        from start: ObjectID? = nil, limit: Int? = nil, path: String? = nil, matching filter: LogFilter
+    ) throws(GitError) -> [Commit] {
+        try Cancellation.run { () throws(GitError) -> [Commit] in
+            var start = start
+            if start == nil { start = try references.resolve("HEAD")?.id }
+            guard let start else { return [] }
+            return try graph().log(from: [start], limit: limit, touching: path, matching: filter)
+        }
+    }
+
     /// The best common ancestor of two commits: where a branch forked off.
     public func mergeBase(_ first: ObjectID, _ second: ObjectID) throws(GitError) -> ObjectID? {
         try Cancellation.run { () throws(GitError) -> ObjectID? in
@@ -245,5 +259,48 @@ public final class Repository: Sendable {
         if remote == "." { return merge }
         guard merge.hasPrefix("refs/heads/") else { return nil }
         return "refs/remotes/\(remote)/\(merge.dropFirst("refs/heads/".count))"
+    }
+}
+
+/// Case-insensitive substring filters over the commits a walk selects.
+///
+/// Unlike git's regex `--author` and `--grep`, `author` and `message` match plain
+/// case-insensitive substrings. `since` and `until` bound the committer date and only hide
+/// commits: the walk still follows their parents, because commit dates can be skewed. That
+/// is git's `--since-as-filter` behaviour; `git log --since` instead stops the walk at the
+/// cutoff and can miss commits a skewed date hides behind an older one.
+public struct LogFilter: Sendable, Hashable {
+    /// Case-insensitive substring of the author's `Name <email>`. An empty string means no constraint.
+    public var author: String?
+    /// Case-insensitive substring of the full commit message. An empty string means no constraint.
+    public var message: String?
+    /// Keep commits whose committer date is at or after this Unix time, in seconds.
+    public var since: Int64?
+    /// Keep commits whose committer date is at or before this Unix time, in seconds.
+    public var until: Int64?
+
+    public init() {}
+
+    /// The constraints that are actually set; an empty string constrains nothing.
+    private var activeAuthor: String? { author.flatMap { $0.isEmpty ? nil : $0 } }
+    private var activeMessage: String? { message.flatMap { $0.isEmpty ? nil : $0 } }
+
+    /// Whether no constraint is set, so the unfiltered fast path can be used.
+    var isEmpty: Bool { activeAuthor == nil && activeMessage == nil && since == nil && until == nil }
+
+    /// Whether the author or message constraint forces a decode during the walk.
+    var decodesDuringWalk: Bool { activeAuthor != nil || activeMessage != nil }
+
+    /// Whether a decoded commit passes the author and message constraints.
+    func matches(_ commit: Commit) -> Bool {
+        if let author = activeAuthor,
+            "\(commit.author.name) <\(commit.author.email)>".range(of: author, options: .caseInsensitive) == nil
+        {
+            return false
+        }
+        if let message = activeMessage, commit.message.range(of: message, options: .caseInsensitive) == nil {
+            return false
+        }
+        return true
     }
 }

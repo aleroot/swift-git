@@ -14,7 +14,7 @@ What swift-git reads, what it leaves out, and where its answers differ from the 
 | **Conversion** | `core.autocrlf`, the `text`, `eol`, `crlf` and `ident` attributes, Git LFS pointers (`filter=lfs`): files are compared in the form git stores them in |
 | **Attributes** | `.gitattributes` in every directory, `info/attributes`, the user's attributes file; `binary`, `diff`, `-diff` and a driver declared `diff.<driver>.binary` decide whether a file gets a text diff (never for a symlink, as in git) |
 | **Diff** | Myers' algorithm in linear space, git's hunks, rename detection with git's pairs and similarity figures, binary detection, unified output with git's path quoting and unambiguous abbreviated IDs |
-| **History** | log in commit-date order, the history of a path with git's simplification, merge base, ahead/behind counts that survive skewed commit dates |
+| **History** | log in commit-date order, the history of a path with git's simplification, author/message/date filters on log, merge base, ahead/behind counts that survive skewed commit dates |
 | **Revisions** | names, abbreviated IDs, `~N`, `^N`, `^{type}`, `@{upstream}`, `revision:path` |
 
 Configuration comes from the user's and the repository's files and what they include (`include`,
@@ -65,17 +65,20 @@ upper bound. A nil commit ID identifies a local edit.
 
 ## Writes
 
-SwiftGit supports selective staging, restore, session rollback, local branch creation and
-switching, linked worktrees, unsigned commits, conflict resolution and tracked stashes.
+SwiftGit supports selective staging, restore of one change or a whole batch, session rollback,
+local branch creation, switching, deletion and fast-forward merges, linked worktrees, unsigned
+commits and amends, unified-patch application, conflict resolution and tracked stashes.
 See [Agent workflows](USAGE.md#agent-workflows) for examples and safety constraints.
 
 | Operation | Scope |
 |---|---|
 | Stage | Regular files, executable bits, additions, deletions and individual text blocks. Select both paths of a move from the unstaged list. |
-| Branches and worktrees | Existing commits and local branches. No remote tracking setup. Changed checkout files must be regular files. |
+| Restore | One change, one block or a batch of distinct paths, in one transaction per batch. Working tree from the index, index from HEAD. |
+| Apply | Git-style unified patches on working files: modification, creation, deletion, exact context with line-offset search, check and reverse. Leaves the index and object store untouched. Refuses binary patches, renames, copies and mode changes. |
+| Branches and worktrees | Existing commits and local branches. Creation, deletion (loose and packed refs, with the branch reflog) and fast-forward of the current branch. No remote tracking setup. Changed checkout files must be regular files. |
 | Snapshot | Temporary, scoped to one checkout and HEAD. Includes visible untracked regular files. Private blobs are removed when the snapshot is released. |
-| Commit | Entire index, initial or single-parent commit. No signing, hooks or merge continuation. |
-| Reflog | HEAD or a full ref name. Commit and stash writes use explicit signatures. Branch creation and switching use a configured identity when available. |
+| Commit | Entire index, initial, single-parent or amend (parents kept, message-only allowed). No signing, hooks or merge continuation. |
+| Reflog | HEAD or a full ref name. Commit, amend and stash writes use explicit signatures. Branch creation, switching and fast-forward use a configured identity when available. Deletion attempts to remove the branch log under the ref lock. |
 | Conflict | Regular files and deletions. The caller must review the resolution and finish the operation separately. |
 | Stash | Save tracked changes, list entries and apply a two-parent stash on its original clean base, retaining the stash. |
 

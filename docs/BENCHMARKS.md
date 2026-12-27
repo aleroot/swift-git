@@ -277,6 +277,32 @@ caches and other filesystems may cost more. Git also maintains the reflog.
 Run `RUN_BENCHMARKS=1 swift test -c release --filter SwitchBenchmarks` to reproduce
 in a fresh temporary repository.
 
+## Search and patch application
+
+Apple M1, macOS 27.3, Swift 6.4.4, optimized build. Each time is the median of
+seven calls after two warmups using an open repository. The search fixture
+contains 10,000 tracked 4 KiB files. The first query stops after one match.
+The second scans every file for an absent literal. The patch fixture alternates
+forward and reverse edits on the last line of a file just under 8 MiB.
+
+| Operation | Median ms | RSS before MiB | RSS after MiB | Peak RSS MiB |
+|---|---:|---:|---:|---:|
+| First matching line | 0.27 | 45.42 | 45.86 | 46.55 |
+| No matches, full scan | 332.96 | 45.98 | 29.06 | 47.06 |
+| Replace the final line | 7.60 | 49.05 | 50.66 | 50.66 |
+
+RSS covers the whole test process, including Swift Testing, the allocator and fixture
+setup. Before and after are snapshots around the warmups and timed calls. The peak
+is the process high-water mark, shared by both search queries. Memory pressure can
+lower the final RSS even when the process retains allocations.
+
+Run the two fixtures separately to reproduce the measurements.
+
+```bash
+RUN_BENCHMARKS=1 swift test -c release --filter AgentBenchmarks.search
+RUN_BENCHMARKS=1 swift test -c release --filter AgentBenchmarks.apply
+```
+
 ## Reproducing
 
 ```bash

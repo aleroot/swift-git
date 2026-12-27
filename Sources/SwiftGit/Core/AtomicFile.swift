@@ -56,6 +56,12 @@ struct AtomicFile: ~Copyable {
         }
     }
 
+    /// Remove a validated reference relative to its locked directory. The caller
+    /// keeps the lock through any remaining cleanup.
+    func removeOriginal() throws(GitError) {
+        guard unlinkat(directory.rawValue, name, 0) == 0 else { throw .io(path: path, code: errno) }
+    }
+
     func write(_ bytes: Span<UInt8>) throws(GitError) {
         try bytes.withUnsafeBytes { (buffer) throws(GitError) in
             guard let base = buffer.baseAddress else { return }

@@ -3,9 +3,12 @@ import Foundation
 extension Repository {
     /// Commit the entire index without altering working files. Supports initial, ordinary
     /// and detached unsigned commits. Fails when signing or commit hooks are required.
+    /// With `amend`, replaces the HEAD commit (keeping its parents) instead of adding a child;
+    /// an unchanged tree is allowed so the message alone can be rewritten. Amending an unborn
+    /// branch is refused.
     @discardableResult
     public func createCommit(
-        message: String, author: Signature, committer: Signature? = nil
+        message: String, author: Signature, committer: Signature? = nil, amend: Bool = false
     ) throws(GitError) -> ObjectID {
         try Cancellation.check()
         guard layout.workingDirectory != nil else { throw .bareRepository }
@@ -38,22 +41,33 @@ extension Repository {
             case .symbolic: throw .unsupported("symbolic branch")
             }
         }
+        // Refuse an unborn branch before writing anything, so a rejected amend leaves no object.
+        if amend {
+            guard parent != nil else { throw .unsupported("amend requires an existing commit") }
+        }
         let writer = try writableObjects()
         let tree = try writer.writeTree(index, objects: objects)
-        if let parent {
-            guard try objects.node(parent).treeID != tree else { throw .unsupported("nothing staged") }
-        } else if index.count == 0 {
-            throw .unsupported("nothing staged")
+        let parents: [ObjectID]
+        if amend, let parent {
+            parents = try commit(parent).parentIDs
+        } else {
+            if let parent {
+                guard try objects.node(parent).treeID != tree else { throw .unsupported("nothing staged") }
+            } else if index.count == 0 {
+                throw .unsupported("nothing staged")
+            }
+            parents = parent.map { [$0] } ?? []
         }
         let signer = committer ?? author
         let id = try writer.writeCommit(
-            tree: tree, parents: parent.map { [$0] } ?? [], message: message,
+            tree: tree, parents: parents, message: message,
             author: author, committer: signer)
         try indexLock.validate(replacing: stamp)
         guard try references.reference(named: "HEAD") == head else { throw .staleChange(path: "HEAD") }
         let subject = String(message.prefix { !$0.isNewline })
         try publishReference(
-            ref, replacing: parent, with: id, signer: signer, message: "commit: " + subject, logHead: true)
+            ref, replacing: parent, with: id, signer: signer,
+            message: (amend ? "commit (amend): " : "commit: ") + subject, logHead: true)
         return id
     }
 }

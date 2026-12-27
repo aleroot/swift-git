@@ -341,3 +341,136 @@ import Testing
         #expect(try read(f, ".git/index") == index)
     }
 }
+
+extension RestoreTests {
+    @Test func batchUnstageRenameAdditionDeletionAndEdit() throws {
+        let f = try Fixture()
+        defer { f.cleanUp() }
+        try f.write("keep", "keep\n")
+        try f.write("ren", "content\n")
+        try f.write("del", "gone\n")
+        try f.write("mod", "base\n")
+        try f.commit("base")
+        try f.git("mv", "ren", "ren2")
+        try f.remove("del")
+        try f.write("add", "new\n")
+        try f.write("mod", "changed\n")
+        try f.git("add", "-A")
+        let repo = try f.open()
+        let changes = try repo.changes(.staged)
+        #expect(changes.contains { $0.kind == .renamed })
+        #expect(changes.contains { $0.kind == .added })
+        #expect(changes.contains { $0.kind == .deleted })
+        try repo.restore(changes, in: .index)
+        // The index is back to HEAD; every working file is untouched.
+        #expect(try f.git("diff", "--cached", "--name-only").isEmpty)
+        #expect(try f.git("write-tree") == f.git("rev-parse", "HEAD^{tree}"))
+        #expect(try read(f, "ren2") == Data("content\n".utf8))
+        #expect(try read(f, "add") == Data("new\n".utf8))
+        #expect(try read(f, "mod") == Data("changed\n".utf8))
+        #expect(try read(f, "keep") == Data("keep\n".utf8))
+        #expect(!FileManager.default.fileExists(atPath: f.path + "/del"))
+        try f.git("fsck", "--strict")
+    }
+
+    @Test func batchWorkingRestoreMatchesCheckout() throws {
+        let f = try Fixture()
+        defer { f.cleanUp() }
+        for name in ["a", "b", "c"] { try f.write(name, "base \(name)\n") }
+        try f.commit("base")
+        try f.write("a", "edit a\n")
+        try f.write("b", "edit b\n")
+        try f.remove("c")
+        let repo = try f.open()
+        let changes = try repo.changes(.unstaged)
+        #expect(changes.count == 3)
+        let index = try read(f, ".git/index")
+        try repo.restore(changes, in: .workingTree)
+        for name in ["a", "b", "c"] { #expect(try read(f, name) == Data("base \(name)\n".utf8)) }
+        // A working restore never publishes the index. Check before git status refreshes it.
+        #expect(try read(f, ".git/index") == index)
+        #expect(try f.git("status", "--porcelain").isEmpty)
+        // The same dirty state restored by git itself must leave the same bytes.
+        let g = try Fixture()
+        defer { g.cleanUp() }
+        for name in ["a", "b", "c"] { try g.write(name, "base \(name)\n") }
+        try g.commit("base")
+        try g.write("a", "edit a\n")
+        try g.write("b", "edit b\n")
+        try g.remove("c")
+        try g.git("checkout", "--", "a", "b", "c")
+        for name in ["a", "b", "c"] { #expect(try read(f, name) == read(g, name)) }
+        #expect(try f.git("status", "--porcelain") == g.git("status", "--porcelain"))
+    }
+
+    @Test func batchIndexIsAtomicWhenOneChangeIsStale() throws {
+        let f = try Fixture()
+        defer { f.cleanUp() }
+        try f.write("a", "base\n")
+        try f.write("b", "base\n")
+        try f.commit("base")
+        try f.write("a", "staged a\n")
+        try f.write("b", "staged b\n")
+        try f.git("add", "-A")
+        let repo = try f.open()
+        let changes = try repo.changes(.staged)
+        // Re-stage b with different bytes so its reviewed version no longer matches.
+        try f.write("b", "different\n")
+        try f.git("add", "b")
+        let index = try read(f, ".git/index")
+        #expect(throws: GitError.staleChange(path: "b")) { try repo.restore(changes, in: .index) }
+        #expect(try read(f, ".git/index") == index)
+        #expect(try f.git("diff", "--cached", "--name-only").lines.sorted() == ["a", "b"])
+    }
+
+    @Test func batchWorkingIsAtomicWhenOneFileIsStale() throws {
+        let f = try Fixture()
+        defer { f.cleanUp() }
+        try f.write("a", "base\n")
+        try f.write("b", "base\n")
+        try f.commit("base")
+        try f.write("a", "edit a\n")
+        try f.write("b", "edit b\n")
+        let repo = try f.open()
+        let changes = try repo.changes(.unstaged)
+        // A later save to b makes its reviewed hash stale; a must stay untouched too.
+        try f.write("b", "further edit\n")
+        #expect(throws: GitError.staleChange(path: "b")) { try repo.restore(changes, in: .workingTree) }
+        #expect(try read(f, "a") == Data("edit a\n".utf8))
+        #expect(try read(f, "b") == Data("further edit\n".utf8))
+        #expect(!FileManager.default.fileExists(atPath: f.path + "/.git/index.lock"))
+    }
+
+    @Test func emptyBatchIsANoOpAndDuplicatesAreRejected() throws {
+        let f = try Fixture()
+        defer { f.cleanUp() }
+        try f.write("a", "base\n")
+        try f.commit("base")
+        try f.write("a", "edit\n")
+        try f.git("add", "a")
+        let repo = try f.open()
+        let index = try read(f, ".git/index")
+        try repo.restore([], in: .index)
+        try repo.restore([], in: .workingTree)
+        #expect(try read(f, ".git/index") == index)
+        #expect(!FileManager.default.fileExists(atPath: f.path + "/.git/index.lock"))
+        let change = try #require(repo.changes(.staged).first)
+        #expect(throws: GitError.unsupported("duplicate path: a")) { try repo.restore([change, change], in: .index) }
+        #expect(try read(f, ".git/index") == index)
+    }
+
+    @Test func batchWorkingRejectsDuplicatePaths() throws {
+        let f = try Fixture()
+        defer { f.cleanUp() }
+        try f.write("a", "base\n")
+        try f.commit("base")
+        try f.write("a", "edit\n")
+        let repo = try f.open()
+        let change = try #require(repo.changes(.unstaged).first)
+        #expect(throws: GitError.unsupported("duplicate path: a")) {
+            try repo.restore([change, change], in: .workingTree)
+        }
+        #expect(try read(f, "a") == Data("edit\n".utf8))
+        #expect(!FileManager.default.fileExists(atPath: f.path + "/.git/index.lock"))
+    }
+}

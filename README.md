@@ -11,8 +11,9 @@
 </p>
 
 swift-git reads status, diffs, history, branches and revisions straight from disk.
-[Agent workflows](docs/USAGE.md#agent-workflows) include isolated worktrees, private
-session snapshots, selective staging, local commits, conflict resolution and stashes.
+[Agent workflows](docs/USAGE.md#agent-workflows) include regex file search, isolated worktrees,
+private session snapshots, selective staging, unified-patch application, local commits and
+amends, branch fast-forward and deletion, conflict resolution and stashes.
 It uses the system’s libz and CryptoKit.
 It runs no git processes and makes no network requests.
 
@@ -94,6 +95,12 @@ let commits = try repository.log(limit: 50)
 let fileHistory = try repository.log(path: "Sources/App/Main.swift")
 let shown = try repository.diff(.commit(commits[0].id))                // like `git show`
 let old = try repository.blob(at: "README.md", in: try repository.resolve("HEAD~3"))
+
+// Search Swift sources for parser functions
+var search = SearchOptions()
+search.isRegex = true
+search.paths = ["Sources"]
+let hits = try repository.search("func\\s+parse", options: search)
 ```
 
 Calls are synchronous and read the disk, so make them off the main actor. For a large comparison,

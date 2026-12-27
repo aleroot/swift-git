@@ -183,11 +183,72 @@ and returns one match per line. Binary files, symlinks and files over the size l
 skipped. A match can include a long line. Ignore rules apply to untracked files and are
 not a privacy boundary. Review sensitive paths before sharing any content with a model.
 
-Path filters select literal repository-relative files or directories after rename detection.
+Use `SearchOptions` for literal or ICU regular expression searches. Options control
+case sensitivity, path filters, context lines and the per-file size limit.
+The results are always in path order.
+
+```swift
+var search = SearchOptions()
+search.isRegex = true
+search.ignoresCase = true
+search.paths = ["Sources"]
+search.excluding = ["Sources/Generated"]
+search.contextLines = 2
+search.limit = 50
+let hits = try repository.search("func\\s+parse", options: search)
+for file in hits.files {
+    for match in file.matches { print(file.path, match.line, match.text) }
+}
+// Stop at the first matching line in each file.
+search.mode = .filesWithMatches
+let names = try repository.search("TODO", options: search).files.map(\.path)
+```
+
+In content mode `limit` caps the number of matches. In the other modes it caps
+the number of files. `.filesWithMatches` stops at the first matching line in each
+file and reports 1. Use `.count` for the total number of matching lines per file.
+When `limitReached` is true, more results may exist. Both `SearchMatch.before`
+and `.after` follow file order. An invalid pattern throws `GitError.unsupported`.
+
+The engine reads up to four files concurrently. Content searches with context
+process one file at a time to bound temporary memory. Returned lines and their
+context remain in memory, so choose the match limit and context size together.
+
+Diff path filters select literal repository-relative files or directories after rename detection.
 Either name can match and exclusions win. Filters limit output and patch construction.
 A full status scan can still be necessary. Check `stats.binaryPaths`, `stats.omittedPaths`
 and `preview.omittedPaths`. The preview limits UTF-8 bytes including headers and keeps
 complete patches. The diff limits control how much work is done before rendering.
+
+### Apply a reviewed patch
+
+```swift
+// The working file currently contains the original line.
+let patch = "--- f.txt\n+++ f.txt\n@@ -1 +1 @@\n-original\n+edited\n"
+var check = ApplyOptions()
+check.check = true
+try repository.apply(patch, options: check)
+try repository.apply(patch)
+// To undo a patch that was just applied:
+var undo = ApplyOptions()
+undo.reverse = true
+try repository.apply(patch, options: undo)
+```
+
+Use `apply` to modify, create or delete regular files, including executables.
+Each hunk must match the original bytes exactly. The search tries the forward
+position first on a tie. Hunks must be ordered and cannot overlap. `ApplySummary`
+reports line offsets. A Git header or a pair of `a/` and `b/` paths establishes the
+prefix convention. Other paths are literal, including a single path paired with
+`/dev/null` when there is no Git header.
+
+Check mode verifies content and path conflicts without writing. It cannot reserve
+paths or guarantee later permissions, free space or successful publication. Apply
+stages replacements privately and rechecks file stamps at publication. A mismatch
+fails with `GitError.staleChange` and triggers rollback. Neither the index nor Git's
+object database receives patch contents. The size limit defaults to 8 MiB per side
+of each file. Binary patches, renames, copies, mode changes, submodule diffs and
+quoted paths are unsupported. SwiftGit runs no filters or hooks.
 
 ### Isolate a parallel task
 
@@ -205,6 +266,24 @@ and linked checkouts. Stop the task and close its editors before calling
 `repository.removeWorktree(tree)` from another checkout. Removal refuses dirty, locked
 or active checkouts and extra files, including ignored ones. Preserve a detached tip by
 creating a branch at it before removal. Removing a worktree keeps its branch.
+
+When the task's commits are ready, fast-forward the working branch and delete the agent
+branch, without a Git process:
+
+```swift
+// On the checkout that should receive the work, e.g. main:
+try repository.mergeFastForward(to: "agent/fix-parser")
+try repository.deleteBranch("agent/fix-parser")
+```
+
+`mergeFastForward` moves the current branch to a strict descendant tip and checks out the
+difference, preserving unrelated staged and unstaged edits exactly as a switch does. An
+equal tip is a no-op. Other histories are refused. `deleteBranch` refuses the current branch,
+a branch checked out or being rebased in any worktree, and — without `force` — a tip not
+merged into HEAD. It removes the loose and packed reference and
+leaves `branch.<name>` configuration in place. Deletion briefly locks existing worktree HEADs
+and can fail if another checkout is busy. Reflog cleanup is best effort. A
+fast-forward rolls back prepared changes on failure before the ref moves.
 
 ### Review and undo one session
 
@@ -225,6 +304,20 @@ checkout and HEAD and covers regular files including visible untracked files. Us
 `session.index` describes staging changes separately. Restoration checks both deltas
 before writing. It can remove files created during the session. Changes by other tools
 during the session are included too. Use separate worktrees when writers cannot be isolated.
+
+### Undo a set of changes
+
+```swift
+// Unstage everything, keeping the working files:
+try repository.restore(repository.changes(.staged), in: .index)
+// Discard every unstaged edit, keeping what is staged:
+try repository.restore(repository.changes(.unstaged).filter { $0.kind != .untracked }, in: .workingTree)
+```
+
+The batch overload restores distinct paths in one transaction: one index lock, one index
+write for `.index`, and for `.workingTree` every file verified before any is replaced.
+A stale selection or a repeated path fails with the whole batch untouched. Untracked
+entries are not restorable; remove those files explicitly if that is what you want.
 
 ### Stage and commit
 
@@ -259,6 +352,27 @@ Signing, active operations, custom hooks paths and detected executable commit ho
 are rejected. SwiftGit reads repository and configured user settings, without system
 configuration or environment overrides. Use Git when policy requires external checks.
 For branch history pass a full ref name to `reflog(_:limit:)`.
+
+To rewrite the last commit instead of adding a child, pass `amend: true`. The parents stay
+as they are (a merge keeps both), the tree comes from the current index, and an unchanged
+tree is allowed so the message alone can be rewritten. An unborn branch is refused.
+
+```swift
+let fixed = try repository.createCommit(message: "Fix parser (reviewed)", author: signature, amend: true)
+```
+
+To search history, pass a `LogFilter` to `log`. `author` and `message` are case-insensitive
+substrings — not git's regexes — and `since`/`until` bound the committer date in Unix seconds,
+inclusive at both ends. `limit` counts the commits that match. Date bounds hide commits but
+the walk still follows their parents, because commit dates can be skewed; `git log --since`
+stops the walk at the cutoff instead.
+
+```swift
+var filter = LogFilter()
+filter.message = "parser"
+filter.since = 1_700_000_000
+let recent = try repository.log(limit: 20, matching: filter)
+```
 
 ### Resolve a conflict or set tracked edits aside
 

@@ -28,25 +28,7 @@ final class FileTransaction {
         _ change: FileChange, repository: Repository, trustMode: Bool, snapshot: LooseObjectStore? = nil
     ) throws(GitError) {
         let path = root + "/" + change.path
-        let parent = String(decoding: path.utf8[..<path.utf8.lastIndex(of: 47)!], as: UTF8.self)
-        if !FileSystem.isDirectory(parent) {
-            var directory = root
-            for part in change.path.utf8.split(separator: 47).dropLast() {
-                let name = String(decoding: part, as: UTF8.self)
-                guard let fd = FileDescriptor(opening: directory, flags: O_DIRECTORY | O_NOFOLLOW_ANY) else {
-                    throw .io(path: directory, code: errno)
-                }
-                directory += "/" + name
-                if mkdirat(fd.rawValue, name, 0o755) == 0 {
-                    created.append(directory)
-                } else if errno != EEXIST {
-                    throw .io(path: directory, code: errno)
-                }
-            }
-        }
-        guard FileDescriptor(opening: parent, flags: O_DIRECTORY | O_NOFOLLOW_ANY) != nil else {
-            throw .io(path: parent, code: errno)
-        }
+        try prepareParent(change.path)
         let original = try AtomicFile.original(at: path)
         if let old = change.old, let original {
             var hash = ObjectHasher(type: .blob, size: Int(original.st_size), algorithm: repository.objectFormat)
@@ -71,6 +53,44 @@ final class FileTransaction {
             temporary = String(entries.count)
         }
         entries.append(Entry(path: path, original: original, temporary: temporary, deletion: change.new == nil))
+    }
+
+    private func prepareParent(_ name: String) throws(GitError) {
+        let path = root + "/" + name
+        let parent = String(decoding: path.utf8[..<path.utf8.lastIndex(of: 47)!], as: UTF8.self)
+        if !FileSystem.isDirectory(parent) {
+            var directory = root
+            for part in name.utf8.split(separator: 47).dropLast() {
+                let name = String(decoding: part, as: UTF8.self)
+                guard let fd = FileDescriptor(opening: directory, flags: O_DIRECTORY | O_NOFOLLOW_ANY) else {
+                    throw .io(path: directory, code: errno)
+                }
+                directory += "/" + name
+                if mkdirat(fd.rawValue, name, 0o755) == 0 {
+                    created.append(directory)
+                } else if errno != EEXIST {
+                    throw .io(path: directory, code: errno)
+                }
+            }
+        }
+        guard FileDescriptor(opening: parent, flags: O_DIRECTORY | O_NOFOLLOW_ANY) != nil else {
+            throw .io(path: parent, code: errno)
+        }
+    }
+
+    /// The caller read the preimage after capturing its stamp. move() checks that same
+    /// stamp again at publication. Patch bytes never enter the repository object store.
+    func preparePatch(_ name: String, original: stat?, bytes: [UInt8]?, mode: FileMode?) throws(GitError) {
+        try prepareParent(name)
+        let path = root + "/" + name
+        var temporary = String(entries.count)
+        if let bytes {
+            let permissions: mode_t = original.map { $0.st_mode & 0o777 } ?? (mode == .executable ? 0o755 : 0o644)
+            let file = try AtomicFile(staging + "/" + temporary, creationMode: permissions)
+            try file.write(bytes.span)
+            temporary = try file.takeTemporary()
+        }
+        entries.append(Entry(path: path, original: original, temporary: temporary, deletion: bytes == nil))
     }
 
     func prepareIndex(

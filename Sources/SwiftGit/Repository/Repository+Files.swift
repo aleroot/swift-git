@@ -11,6 +11,61 @@ public struct SearchMatch: Sendable, Hashable {
     /// One-based line number.
     public let line: Int
     public let text: String
+    /// The decoded lines before the match, nearest last. Empty when no context was requested.
+    public let before: [String]
+    /// The decoded lines after the match, nearest first. Empty when no context was requested.
+    public let after: [String]
+}
+
+/// How to search working files. The defaults match a literal, case-sensitive content search.
+public struct SearchOptions: Sendable, Hashable {
+    /// What to report for each matching file.
+    public enum Mode: Sendable, Hashable {
+        /// Matching lines with their text, and context when `contextLines` is positive.
+        case content
+        /// Stop at the first matching line per file. Each returned file has count 1.
+        case filesWithMatches
+        /// Only the paths and the number of matching lines.
+        case count
+    }
+
+    public var mode: Mode = .content
+    public var scope: FileScope = .tracked
+    /// Treat the query as a regular expression (ICU syntax) rather than a literal.
+    public var isRegex = false
+    /// Match without regard to case.
+    public var ignoresCase = false
+    /// Literal repository-relative files or directories. Empty includes everything.
+    public var paths: [String] = []
+    /// Literal exclusions override inclusions.
+    public var excluding: [String] = []
+    /// Unchanged lines shown before and after each match. Values below zero are treated as zero.
+    public var contextLines = 0
+    /// In content mode, the most matches to return; in the other modes, the most files.
+    public var limit = 100
+    /// Files larger than this are skipped.
+    public var maximumFileSize = 8 << 20
+
+    public init() {}
+}
+
+/// The outcome of a search, grouped by file in path order.
+public struct SearchResults: Sendable, Hashable {
+    public struct FileMatches: Sendable, Hashable {
+        public let path: String
+        /// The number of matching lines. In content mode this is the number of matches
+        /// returned (`matches.count`). In `.filesWithMatches` it is 1. Only `.count` scans for the full count.
+        public let count: Int
+        /// The matching lines in line order. Empty in `filesWithMatches` and `count` modes.
+        public let matches: [SearchMatch]
+    }
+
+    /// Matching files, in path order.
+    public let files: [FileMatches]
+    /// True when the limit capped the results; more matches may exist beyond the returned ones.
+    public let limitReached: Bool
+    /// Every returned match, in path then line order.
+    public var matches: [SearchMatch] { files.flatMap(\.matches) }
 }
 
 extension Repository {
@@ -65,34 +120,17 @@ extension Repository {
         _ query: String, in scope: FileScope = .tracked, limit: Int = 100,
         maximumFileSize: Int = 8 << 20
     ) throws(GitError) -> [SearchMatch] {
-        guard !query.isEmpty, limit > 0, maximumFileSize >= 0 else { return [] }
-        guard let directory = layout.workingDirectory else { throw .bareRepository }
-        let root = try Self.physical(directory)
-        let needle = Array(query.utf8)
-        var matches = [SearchMatch]()
-        try enumerateFiles(scope) { (path) throws(GitError) in
-            try Self.validate(path)
-            let location = root + "/" + path
-            guard let info = FileSystem.status(of: location), info.kind == .file, info.size <= maximumFileSize,
-                FileDescriptor(opening: location, flags: O_NOFOLLOW_ANY) != nil,
-                let bytes = try FileSystem.contents(of: location, limit: maximumFileSize, noFollow: true),
-                !TextDiff.isBinary(bytes)
-            else { return true }
-            var start = 0, line = 1
-            while start < bytes.count {
-                try Cancellation.check()
-                let end = bytes[start...].firstIndex(of: 10) ?? bytes.count
-                if bytes[start..<end].firstRange(of: needle) != nil {
-                    let text = String(decoding: bytes[start..<end], as: UTF8.self)
-                    matches.append(.init(path: path, line: line, text: text))
-                    if matches.count == limit { return false }
-                }
-                line += 1
-                start = end + 1
-            }
-            return true
-        }
-        return matches
+        var options = SearchOptions()
+        options.scope = scope
+        options.limit = limit
+        options.maximumFileSize = maximumFileSize
+        return try search(query, options: options).matches
+    }
+
+    /// Search working files with a literal or regular-expression query, reporting matches,
+    /// matching files or per-file counts. Skips links, binary and oversized files.
+    public func search(_ query: String, options: SearchOptions) throws(GitError) -> SearchResults {
+        try runSearch(query, options: options)
     }
 
     /// Whether ignore rules exclude this path if untracked. Includes ignored parent directories.
