@@ -36,7 +36,8 @@ extension Repository {
                     }
                     let path = try Self.physical(root) + "/" + name
                     guard FileDescriptor(opening: path, flags: O_NOFOLLOW_ANY) != nil,
-                        let bytes = try FileSystem.contents(of: path), try store.write(bytes, as: .blob) == new.id
+                        let bytes = try FileSystem.contents(of: path, noFollow: true),
+                        try store.write(bytes, as: .blob) == new.id
                     else { throw .staleChange(path: name) }
                 }
                 edits.append(.init(path: name, positions: range, replacement: change.new))

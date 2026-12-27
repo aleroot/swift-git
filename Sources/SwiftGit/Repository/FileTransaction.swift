@@ -51,7 +51,7 @@ final class FileTransaction {
         if let old = change.old, let original {
             var hash = ObjectHasher(type: .blob, size: Int(original.st_size), algorithm: repository.objectFormat)
             guard !trustMode || (original.st_mode & 0o100 != 0) == (old.mode == .executable),
-                try FileSystem.read(path, { hash.update($0) }), hash.finalize() == old.id
+                try FileSystem.read(path, noFollow: true, { hash.update($0) }), hash.finalize() == old.id
             else { throw .staleChange(path: change.path) }
         } else if original != nil || change.old != nil {
             throw .staleChange(path: change.path)
@@ -89,7 +89,8 @@ final class FileTransaction {
         let file = try AtomicFile(
             staging + "/\(entries.count)", creationMode: original.map { $0.st_mode & 0o777 } ?? 0o644)
         if original != nil {
-            guard try FileSystem.read(path, { (chunk) throws(GitError) in try file.write(chunk) }) else {
+            guard try FileSystem.read(path, noFollow: true, { (chunk) throws(GitError) in try file.write(chunk) })
+            else {
                 throw .staleChange(path: path)
             }
         }

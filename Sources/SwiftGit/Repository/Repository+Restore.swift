@@ -103,7 +103,7 @@ extension Repository {
                 try writeBlock(block, base: id, reviewed: reviewed, path: path, size: Int(current.st_size), to: output)
             } else {
                 var hash = ObjectHasher(type: .blob, size: Int(current.st_size), algorithm: objectFormat)
-                guard try FileSystem.read(path, { hash.update($0) }), hash.finalize() == reviewed else {
+                guard try FileSystem.read(path, noFollow: true, { hash.update($0) }), hash.finalize() == reviewed else {
                     throw .staleChange(path: name)
                 }
                 let bytes = try checkedBlob(id)
@@ -133,7 +133,7 @@ extension Repository {
         var prefix = block.newLines.lowerBound, skip = block.newLines.count
         var inserted = false
         var hash = ObjectHasher(type: .blob, size: size, algorithm: objectFormat)
-        let found = try FileSystem.read(path) { (chunk) throws(GitError) in
+        let found = try FileSystem.read(path, noFollow: true) { (chunk) throws(GitError) in
             hash.update(chunk)
             let start = RestoreBlock.advance(&prefix, in: chunk)
             if start > 0 { try output.write(chunk.extracting(..<start)) }

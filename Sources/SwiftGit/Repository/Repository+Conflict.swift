@@ -39,7 +39,9 @@ extension Repository {
                 throw .unsupported("unsafe path")
             }
             var hash = ObjectHasher(type: .blob, size: Int(info.st_size), algorithm: objectFormat)
-            guard try FileSystem.read(location, { hash.update($0) }) else { throw .staleChange(path: name) }
+            guard try FileSystem.read(location, noFollow: true, { hash.update($0) }) else {
+                throw .staleChange(path: name)
+            }
             working = FileVersion(
                 mode: info.st_mode & 0o100 != 0 ? .executable : .blob, id: hash.finalize(), source: .workingTree)
         }
@@ -67,7 +69,7 @@ extension Repository {
         case .theirs: replacement = reviewed.theirs
         case .workingTree:
             if let working = reviewed.workingTree {
-                guard let bytes = try FileSystem.contents(of: root + "/" + name),
+                guard let bytes = try FileSystem.contents(of: try Self.physical(root) + "/" + name, noFollow: true),
                     ObjectHasher.id(of: .blob, content: bytes, algorithm: objectFormat) == working.id
                 else { throw .staleChange(path: name) }
                 let id = try writableObjects().write(bytes, as: .blob)

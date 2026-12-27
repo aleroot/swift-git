@@ -88,7 +88,7 @@ extension Repository {
                 let path = root + "/" + name
                 guard let stamp = try AtomicFile.original(at: path), stamp.st_size <= Inflater.maximumSize,
                     FileDescriptor(opening: path, flags: O_NOFOLLOW_ANY) != nil,
-                    let bytes = try FileSystem.contents(of: path),
+                    let bytes = try FileSystem.contents(of: path, noFollow: true),
                     let after = try AtomicFile.original(at: path), AtomicFile.matches(stamp, after)
                 else { throw .staleChange(path: name) }
                 let id = ObjectHasher.id(of: .blob, content: bytes, algorithm: objectFormat)

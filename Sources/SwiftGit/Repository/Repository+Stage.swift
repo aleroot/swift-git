@@ -74,7 +74,9 @@ extension Repository {
                     guard attributes["filter"] == nil, attributes["working-tree-encoding"] == nil else {
                         throw .unsupported("clean filter for \(name)")
                     }
-                    guard let bytes = try filter.content(ofFileAt: path, path: name, indexed: { change.old?.id }),
+                    guard
+                        let bytes = try filter.content(
+                            ofFileAt: path, path: name, noFollow: true, indexed: { change.old?.id }),
                         let after = try AtomicFile.original(at: path), AtomicFile.matches(after, original)
                     else { throw .staleChange(path: name) }
                     if let reviewed = new.id,

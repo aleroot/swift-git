@@ -103,30 +103,34 @@ struct WorkingTreeFilter: Sendable {
     }
 
     /// Content of the regular file at `location` as git would store it.
-    func content(ofFileAt location: String, path: String, indexed: () -> ObjectID?) throws(GitError) -> [UInt8]? {
-        try content(ofFileAt: location, conversion: conversion(for: path), indexed: indexed)
+    func content(
+        ofFileAt location: String, path: String, noFollow: Bool = false, indexed: () -> ObjectID?
+    ) throws(GitError) -> [UInt8]? {
+        try content(ofFileAt: location, conversion: conversion(for: path), noFollow: noFollow, indexed: indexed)
     }
 
     private func content(
-        ofFileAt location: String, conversion: Conversion, indexed: () -> ObjectID?
+        ofFileAt location: String, conversion: Conversion, noFollow: Bool = false, indexed: () -> ObjectID?
     ) throws(GitError) -> [UInt8]? {
-        guard let content = try convertedContent(ofFileAt: location, filter: conversion.filter, indexed: indexed)
+        guard
+            let content = try convertedContent(
+                ofFileAt: location, filter: conversion.filter, noFollow: noFollow, indexed: indexed)
         else { return nil }
         return conversion.ident ? Self.collapsingKeywords(content) : content
     }
 
     private func convertedContent(
-        ofFileAt location: String, filter: Filter, indexed: () -> ObjectID?
+        ofFileAt location: String, filter: Filter, noFollow: Bool, indexed: () -> ObjectID?
     ) throws(GitError)
         -> [UInt8]?
     {
         switch filter {
         case .none:
-            return try FileSystem.contents(of: location)
+            return try FileSystem.contents(of: location, noFollow: noFollow)
         case .lfsPointer:
             return try lfsPointer(forFileAt: location)
         case .lineEndings(let guessed):
-            guard let bytes = try FileSystem.contents(of: location) else { return nil }
+            guard let bytes = try FileSystem.contents(of: location, noFollow: noFollow) else { return nil }
             guard needsNormalizing(TextStatistics(bytes), guessed: guessed, indexed: indexed) else { return bytes }
             var normalizer = LineEndingNormalizer()
             var converted: [UInt8] = []

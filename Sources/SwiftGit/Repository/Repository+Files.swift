@@ -69,7 +69,8 @@ extension Repository {
             let location = root + "/" + path
             guard let info = FileSystem.status(of: location), info.kind == .file, info.size <= maximumFileSize,
                 FileDescriptor(opening: location, flags: O_NOFOLLOW_ANY) != nil,
-                let bytes = try FileSystem.contents(of: location, limit: maximumFileSize), !TextDiff.isBinary(bytes)
+                let bytes = try FileSystem.contents(of: location, limit: maximumFileSize, noFollow: true),
+                !TextDiff.isBinary(bytes)
             else { return true }
             var start = 0, line = 1
             while start < bytes.count {

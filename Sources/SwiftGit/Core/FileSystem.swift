@@ -50,16 +50,18 @@ enum FileSystem {
 
     /// File contents, or `nil` when the path does not name a readable regular file.
     /// - Parameter limit: read no more than this many bytes from the start of the file.
-    static func contents(of path: String, limit: Int = .max) throws(GitError) -> [UInt8]? {
-        guard let file = try RegularFile(path) else { return nil }
+    static func contents(of path: String, limit: Int = .max, noFollow: Bool = false) throws(GitError) -> [UInt8]? {
+        guard let file = try RegularFile(path, noFollow: noFollow) else { return nil }
         return try [UInt8](capacity: min(file.size, limit)) { (buffer) throws(GitError) in try file.read(into: buffer) }
     }
 
     /// Passes a file to `body` piece by piece, so that a file of any size can be
     /// digested in constant memory. Returns `false` when the path does not name
     /// a readable regular file.
-    static func read(_ path: String, _ body: (Span<UInt8>) throws(GitError) -> Void) throws(GitError) -> Bool {
-        guard let file = try RegularFile(path) else { return false }
+    static func read(
+        _ path: String, noFollow: Bool = false, _ body: (Span<UInt8>) throws(GitError) -> Void
+    ) throws(GitError) -> Bool {
+        guard let file = try RegularFile(path, noFollow: noFollow) else { return false }
         let chunk = UnsafeMutableRawBufferPointer.allocate(byteCount: max(1, min(file.size, 1 << 18)), alignment: 1)
         defer { chunk.deallocate() }
         while true {
@@ -78,8 +80,9 @@ enum FileSystem {
         let size: Int
 
         /// `nil` when `path` does not name a regular file.
-        init?(_ path: String) throws(GitError) {
-            guard let descriptor = FileDescriptor(opening: path) else {
+        init?(_ path: String, noFollow: Bool) throws(GitError) {
+            guard let descriptor = FileDescriptor(opening: path, flags: noFollow ? O_NOFOLLOW_ANY | O_NONBLOCK : 0)
+            else {
                 if errno == ENOENT || errno == ENOTDIR { return nil }
                 throw GitError.io(path: path, code: errno)
             }
