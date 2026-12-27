@@ -43,7 +43,7 @@ print(diff.unifiedText)                           // in `git diff` format, for a
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/aleroot/swift-git", from: "0.1.3"),
+    .package(url: "https://github.com/aleroot/swift-git", from: "0.2.0"),
 ],
 targets: [
     .target(name: "MyApp", dependencies: [
@@ -54,8 +54,7 @@ targets: [
 
 Requires Swift 6.4 (Xcode 27.3) and macOS 27.3 or later.
 
-The agent APIs described below are on the development branch. When using a release,
-check that it contains the APIs you need.
+The agent workflows described below require SwiftGit 0.2.0 or later.
 
 ## Usage
 
