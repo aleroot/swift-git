@@ -16,16 +16,7 @@ extension Repository {
     private func switchLocalBranch(_ target: String, expectedTip: ObjectID?) throws(GitError) {
         try Cancellation.check()
         guard let root = layout.workingDirectory else { throw .bareRepository }
-        guard target.hasPrefix("refs/heads/"),
-            !target.utf8.contains(where: { $0 <= 32 || $0 == 127 }),
-            !target.contains(".."), !target.contains("@{"),
-            !target.contains(where: { "~^:?*[\\".contains($0) }),
-            !target.hasSuffix("."),
-            target.split(separator: "/", omittingEmptySubsequences: false).allSatisfy({
-                !$0.isEmpty && !$0.hasPrefix(".") && !$0.hasSuffix(".lock")
-            })
-        else { throw .unsupported("expected a local branch") }
-
+        try Self.validateBranch(target)
         let git = try Self.physical(layout.gitDirectory)
         let indexPath = git + "/index"
         let indexLock = try AtomicFile(indexPath, lock: true)
@@ -98,7 +89,7 @@ extension Repository {
         statCache.removeAll()
     }
 
-    private func checkWorktrees(_ target: String, current: String) throws(GitError) {
+    func checkWorktrees(_ target: String, current: String) throws(GitError) {
         let common = try Self.physical(layout.commonDirectory)
         var directories = [common]
         let linked = common + "/worktrees"
@@ -261,5 +252,20 @@ final class BranchCheckout {
                 }
             }
         }
+    }
+}
+
+extension Repository {
+    static func validateBranch(_ target: String) throws(GitError) {
+        try validate(target)
+        guard target.hasPrefix("refs/heads/"),
+            !target.utf8.contains(where: { $0 <= 32 || $0 == 127 }),
+            !target.contains(".."), !target.contains("@{"),
+            !target.contains(where: { "~^:?*[\\".contains($0) }),
+            !target.hasSuffix("."),
+            target.split(separator: "/", omittingEmptySubsequences: false).allSatisfy({
+                !$0.isEmpty && !$0.hasPrefix(".") && !$0.hasSuffix(".lock")
+            })
+        else { throw .unsupported("expected a local branch") }
     }
 }
