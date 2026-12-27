@@ -96,7 +96,7 @@ import Testing
         try makeBranches(f)
         let repo = try f.open()
         let root = try Repository.physical(f.path)
-        let checkout = try BranchCheckout(root: root, git: root + "/.git")
+        let checkout = try FileTransaction(root: root, git: root + "/.git")
         defer { checkout.cleanUp() }
         let changes = try repo.differ.changes(
             from: repo.commit(repo.resolve("main")).treeID,

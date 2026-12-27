@@ -128,7 +128,7 @@ extension Repository {
         let index = try readIndex()
         try index.validateForRestore(algorithm: objectFormat)
         guard try changes(since: snapshot) == reviewed else { throw .staleChange(path: "session") }
-        let checkout = try BranchCheckout(root: Self.physical(root), git: git)
+        let checkout = try FileTransaction(root: Self.physical(root), git: git)
         defer { checkout.cleanUp() }
         let trust = configuration().bool("core", "filemode") ?? true
         for change in reviewed.workingTree {

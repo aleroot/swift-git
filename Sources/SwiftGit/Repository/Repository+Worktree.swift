@@ -113,7 +113,7 @@ extension Repository {
         try index.validateForRestore(algorithm: objectFormat)
         // Verify the exact file set, including ignored entries, and all bytes even with stale stat data.
         var expected: Set<String> = [".git"]
-        let checkout = try BranchCheckout(root: root, git: record)
+        let checkout = try FileTransaction(root: root, git: record)
         defer { checkout.cleanUp() }
         for i in 0..<index.count {
             let path = index.pathString(i)
