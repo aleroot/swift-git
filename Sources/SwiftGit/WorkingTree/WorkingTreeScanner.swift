@@ -47,6 +47,7 @@ struct WorkingTreeScanner: Sendable {
         var trustsChangeTime = true
     }
 
+    var namesOnly = false
     let root: String
     let filter: WorkingTreeFilter
     /// `core.fileMode`: whether the executable bit on disk is meaningful.
@@ -536,6 +537,9 @@ private struct Walk {
         if !isConflicted, index.skipsWorkingTree(position) { return true }
         let mode = index.mode(position)
 
+        if scanner.namesOnly, let status, status.kind == .file || status.kind == .symlink || mode.kind == .gitlink {
+            return true
+        }
         if mode.kind == .gitlink {
             if let status, status.kind == .file || status.kind == .symlink {
                 // A file where the submodule was: a change of type, once hashed.

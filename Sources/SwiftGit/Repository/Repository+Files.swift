@@ -28,7 +28,7 @@ extension Repository {
     ) throws(GitError) {
         try Cancellation.check()
         let index = try readIndex()
-        let scan = scope == .tracked ? WorkingTreeChanges() : try scan(index, DiffOptions())
+        let scan = scope == .tracked ? WorkingTreeChanges() : try scan(index, DiffOptions(), namesOnly: true)
         var tracked = scope == .untracked ? index.count : 0
         var untracked = 0, changed = 0
         while tracked < index.count || untracked < scan.untracked.count {
@@ -47,6 +47,11 @@ extension Repository {
                     changed += 1
                     if scan.tracked[changed - 1].version == nil { continue }
                 }
+                if scope == .workingTree, index.skipsWorkingTree(start), let root = layout.workingDirectory,
+                    FileSystem.status(of: FileSystem.join(root, name)) == nil
+                {
+                    continue
+                }
                 if try !visit(name) { return }
             } else if let next {
                 untracked += 1
@@ -63,6 +68,7 @@ extension Repository {
         guard !query.isEmpty, limit > 0, maximumFileSize >= 0 else { return [] }
         guard let directory = layout.workingDirectory else { throw .bareRepository }
         let root = try Self.physical(directory)
+        let needle = Array(query.utf8)
         var matches = [SearchMatch]()
         try enumerateFiles(scope) { (path) throws(GitError) in
             try Self.validate(path)
@@ -76,8 +82,8 @@ extension Repository {
             while start < bytes.count {
                 try Cancellation.check()
                 let end = bytes[start...].firstIndex(of: 10) ?? bytes.count
-                let text = String(decoding: bytes[start..<end], as: UTF8.self)
-                if text.range(of: query, options: .literal) != nil {
+                if bytes[start..<end].firstRange(of: needle) != nil {
+                    let text = String(decoding: bytes[start..<end], as: UTF8.self)
                     matches.append(.init(path: path, line: line, text: text))
                     if matches.count == limit { return false }
                 }

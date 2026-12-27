@@ -53,7 +53,7 @@ extension Repository {
             case .workingTree(let base):
                 changes = try workingTreeChanges(since: base, in: try readIndex(), options: options)
             }
-            return try detectRenames(in: filterSubmodules(changes), options: options).filter(options.includes)
+            return try options.select(detectRenames(in: filterSubmodules(changes), options: options))
         }
     }
 
@@ -221,7 +221,7 @@ extension Repository {
     /// content is read on demand. Refresh the list after saves or index changes.
     public func diff(for changes: [FileChange], options: DiffOptions = DiffOptions()) throws(GitError) -> Diff {
         try Cancellation.run { () throws(GitError) -> Diff in
-            try buildDiff(changes.filter(options.includes), options: options, refreshIDs: true)
+            try buildDiff(options.select(changes), options: options, refreshIDs: true)
         }
     }
 
@@ -258,12 +258,12 @@ extension Repository {
             let head = try head()
             var tree: ObjectID?
             if let tip = head.commitID { tree = try objects.peel(tip, to: .tree) }
-            let staged = try detectRenames(in: try differ.changes(from: tree, to: index), options: options).filter(
-                options.includes)
+            let staged = try options.select(detectRenames(in: differ.changes(from: tree, to: index), options: options))
             // A submodule set to `ignore = all` still shows a staged commit change, as in git.
-            let unstaged = try detectRenames(
-                in: filterSubmodules(Self.changes(try scan(index, options), in: index)), options: options
-            ).filter(options.includes)
+            let unstaged = try options.select(
+                detectRenames(
+                    in: filterSubmodules(Self.changes(try scan(index, options), in: index)), options: options
+                ))
 
             // Both lists are sorted by path: one pass pairs them up.
             var entries: [StatusEntry] = []
@@ -306,10 +306,13 @@ extension Repository {
     }
 
     /// How the working tree differs from the index.
-    func scan(_ index: GitIndex, _ options: DiffOptions) throws(GitError) -> WorkingTreeChanges {
+    func scan(_ index: GitIndex, _ options: DiffOptions, namesOnly: Bool = false) throws(GitError) -> WorkingTreeChanges
+    {
         let configuration = configuration()
         let matcher = options.includeUntracked ? ignoreMatcher(configuration) : nil
-        return try scanner(options, configuration).changes(in: index, ignoring: matcher)
+        var walk = try scanner(options, configuration)
+        walk.namesOnly = namesOnly
+        return try walk.changes(in: index, ignoring: matcher)
     }
 
     /// Index → working tree, sorted by path. Untracked files are labelled as such, and a
@@ -419,6 +422,8 @@ extension Repository {
             cache: statCache,
             submodule: { [self] path, inspectingChanges in
                 var options: DiffOptions? = inspectingChanges ? options : nil
+                options?.paths = []
+                options?.excluding = []
                 switch ignoreRules.level(for: path) {
                 case .none: break
                 case .untracked: options?.includeUntracked = false

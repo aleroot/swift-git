@@ -115,6 +115,10 @@ public struct DiffOptions: Sendable, Hashable {
     /// Literal exclusions override inclusions, including either side of a rename.
     public var excluding: [String] = []
 
+    func select(_ changes: [FileChange]) -> [FileChange] {
+        paths.isEmpty && excluding.isEmpty ? changes : changes.filter(includes)
+    }
+
     func includes(_ change: FileChange) -> Bool {
         guard !paths.isEmpty || !excluding.isEmpty else { return true }
         func matches(_ pattern: String) -> Bool {
