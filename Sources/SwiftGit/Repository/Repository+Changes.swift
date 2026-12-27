@@ -79,8 +79,10 @@ extension Repository {
         let prefixes: ObjectDatabase.PrefixLookup
         let refreshIDs: Bool
 
-        init(_ repository: Repository, refreshIDs: Bool) {
-            loader = repository.contentLoader()
+        init(_ repository: Repository, refreshIDs: Bool, snapshot: LooseObjectStore? = nil) {
+            var source = repository.contentLoader()
+            source.snapshot = snapshot
+            loader = source
             prefixes = repository.objects.prefixLookup()
             self.refreshIDs = refreshIDs
         }
@@ -223,11 +225,11 @@ extension Repository {
         }
     }
 
-    private func buildDiff(
-        _ changes: [FileChange], options: DiffOptions, refreshIDs: Bool
+    func buildDiff(
+        _ changes: [FileChange], options: DiffOptions, refreshIDs: Bool, snapshot: LooseObjectStore? = nil
     ) throws(GitError) -> Diff {
         guard !changes.isEmpty else { return Diff(patches: []) }
-        let context = PatchContext(self, refreshIDs: refreshIDs)
+        let context = PatchContext(self, refreshIDs: refreshIDs, snapshot: snapshot)
         let budget = DiffBudget(limit: options.maximumDiffSize, count: changes.count)
         var patches = try Parallel.map(changes.count) { (item) throws(GitError) -> FilePatch in
             guard !budget.isSpent(before: item) else {

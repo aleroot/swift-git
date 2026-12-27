@@ -2,6 +2,7 @@
 /// git compares it in.
 struct ContentLoader: Sendable {
     let objects: any ObjectStore
+    var snapshot: LooseObjectStore? = nil
     /// Root of the checked-out files and how they convert to blobs; `nil` for a bare repository.
     var workingTree: (root: String, filter: WorkingTreeFilter)?
     /// The blob the index has for a path, if any.
@@ -18,6 +19,7 @@ struct ContentLoader: Sendable {
         switch version.source {
         case .objectDatabase:
             guard let id = version.id else { return [] }
+            if let stored = try snapshot?.read(id) { return stored.data }
             return try objects.object(id, as: .blob).data
         case .workingTree:
             guard let workingTree else { throw GitError.bareRepository }
@@ -33,6 +35,7 @@ struct ContentLoader: Sendable {
         switch version.source {
         case .objectDatabase:
             guard let id = version.id else { return 0 }
+            if let stored = try snapshot?.header(id) { return stored.size }
             guard let header = try objects.header(id) else { throw GitError.objectNotFound(id.hex) }
             return header.size
         case .workingTree:

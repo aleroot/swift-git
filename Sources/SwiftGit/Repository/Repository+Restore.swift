@@ -69,8 +69,9 @@ extension Repository {
         else { throw .unsupported("unsafe working tree path") }
     }
 
-    func checkedBlob(_ id: ObjectID) throws(GitError) -> [UInt8] {
-        let bytes = try blob(id)
+    func checkedBlob(_ id: ObjectID, snapshot: LooseObjectStore? = nil) throws(GitError) -> [UInt8] {
+        let bytes: [UInt8]
+        if let stored = try snapshot?.read(id) { bytes = stored.data } else { bytes = try blob(id) }
         guard ObjectHasher.id(of: .blob, content: bytes, algorithm: objectFormat) == id else {
             throw .corrupted("blob content does not match \(id.hex)")
         }

@@ -133,7 +133,9 @@ final class BranchCheckout {
         guard mkdir(staging, 0o700) == 0 else { throw .io(path: staging, code: errno) }
     }
 
-    func prepare(_ change: FileChange, repository: Repository, trustMode: Bool) throws(GitError) {
+    func prepare(
+        _ change: FileChange, repository: Repository, trustMode: Bool, snapshot: LooseObjectStore? = nil
+    ) throws(GitError) {
         let path = root + "/" + change.path
         let parent = String(decoding: path.utf8[..<path.utf8.lastIndex(of: 47)!], as: UTF8.self)
         if !FileSystem.isDirectory(parent) {
@@ -166,7 +168,7 @@ final class BranchCheckout {
         let temporary: String
         if let next = change.new {
             guard let id = next.id else { throw .corrupted("missing checkout blob") }
-            let bytes = try repository.checkedBlob(id)
+            let bytes = try repository.checkedBlob(id, snapshot: snapshot)
             var mode = original.map { $0.st_mode & 0o777 } ?? 0o644
             if trustMode || original == nil {
                 mode = next.mode == .executable ? mode | ((mode & 0o444) >> 2) : mode & ~0o111
