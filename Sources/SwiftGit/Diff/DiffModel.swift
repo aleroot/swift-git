@@ -110,6 +110,23 @@ public enum DiffTarget: Sendable, Hashable {
 }
 
 public struct DiffOptions: Sendable, Hashable {
+    /// Literal repository-relative files or directories. Empty includes everything.
+    public var paths: [String] = []
+    /// Literal exclusions override inclusions, including either side of a rename.
+    public var excluding: [String] = []
+
+    func includes(_ change: FileChange) -> Bool {
+        guard !paths.isEmpty || !excluding.isEmpty else { return true }
+        func matches(_ pattern: String) -> Bool {
+            let prefix = pattern.hasSuffix("/") ? String(pattern.dropLast()) : pattern
+            func accepts(_ name: String) -> Bool {
+                name.utf8.elementsEqual(prefix.utf8) || name.utf8.starts(with: (prefix + "/").utf8)
+            }
+            return accepts(change.path) || change.oldPath.map(accepts) == true
+        }
+        return (paths.isEmpty || paths.contains(where: matches)) && !excluding.contains(where: matches)
+    }
+
     /// Unchanged lines shown around each change.
     public var contextLines = 3
     /// Report untracked files (as `.untracked`) when the working tree is involved.

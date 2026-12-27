@@ -53,7 +53,7 @@ extension Repository {
             case .workingTree(let base):
                 changes = try workingTreeChanges(since: base, in: try readIndex(), options: options)
             }
-            return try detectRenames(in: filterSubmodules(changes), options: options)
+            return try detectRenames(in: filterSubmodules(changes), options: options).filter(options.includes)
         }
     }
 
@@ -219,7 +219,7 @@ extension Repository {
     /// content is read on demand. Refresh the list after saves or index changes.
     public func diff(for changes: [FileChange], options: DiffOptions = DiffOptions()) throws(GitError) -> Diff {
         try Cancellation.run { () throws(GitError) -> Diff in
-            try buildDiff(changes, options: options, refreshIDs: true)
+            try buildDiff(changes.filter(options.includes), options: options, refreshIDs: true)
         }
     }
 
@@ -256,10 +256,12 @@ extension Repository {
             let head = try head()
             var tree: ObjectID?
             if let tip = head.commitID { tree = try objects.peel(tip, to: .tree) }
-            let staged = try detectRenames(in: try differ.changes(from: tree, to: index), options: options)
+            let staged = try detectRenames(in: try differ.changes(from: tree, to: index), options: options).filter(
+                options.includes)
             // A submodule set to `ignore = all` still shows a staged commit change, as in git.
             let unstaged = try detectRenames(
-                in: filterSubmodules(Self.changes(try scan(index, options), in: index)), options: options)
+                in: filterSubmodules(Self.changes(try scan(index, options), in: index)), options: options
+            ).filter(options.includes)
 
             // Both lists are sorted by path: one pass pairs them up.
             var entries: [StatusEntry] = []

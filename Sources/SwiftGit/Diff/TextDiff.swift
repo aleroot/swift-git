@@ -31,6 +31,23 @@ enum TextDiff {
         }
     }
 
+    static func counts(old: [UInt8], new: [UInt8]) -> (additions: Int, deletions: Int) {
+        old.withUnsafeBytes { old in
+            new.withUnsafeBytes { new in
+                let prefix = commonPrefix(old, new)
+                let suffix = commonSuffix(old, new, after: prefix)
+                let a = LineTable(old, range: prefix..<(old.count - suffix), context: 0)
+                let b = LineTable(new, range: prefix..<(new.count - suffix), context: 0)
+                guard let (left, right) = LineInterner.identifiers(old: a, new: b) else {
+                    return (b.changeable.count, a.changeable.count)
+                }
+                let changes = MyersDiff.changes(
+                    old: left, new: right, identifierCount: min(left.count, right.count) + 1)
+                return (changes.new.count(where: { $0 }), changes.old.count(where: { $0 }))
+            }
+        }
+    }
+
     private static func hunks(old: UnsafeRawBufferPointer, new: UnsafeRawBufferPointer, context: Int) -> [Hunk] {
         // Whole lines that both versions start with, and end with.
         let prefix = commonPrefix(old, new)
