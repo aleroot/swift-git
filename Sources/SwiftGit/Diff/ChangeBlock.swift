@@ -1,15 +1,21 @@
 /// One uninterrupted run of deletions and additions in a reviewed patch.
 /// Line ranges are zero-based. The block keeps the file versions, without retaining diff text.
-public struct RestoreBlock: Sendable, Hashable {
+public struct ChangeBlock: Sendable, Hashable {
     public let change: FileChange
     public let oldLines: Range<Int>
     public let newLines: Range<Int>
 }
 
+/// Compatibility name for a reviewed change block.
+public typealias RestoreBlock = ChangeBlock
+
 extension FilePatch {
-    /// Changes separated by even one line of context can be rolled back independently.
-    public var restoreBlocks: [RestoreBlock] {
-        var result: [RestoreBlock] = []
+    /// The same blocks as `blocks`, retained for existing restore clients.
+    public var restoreBlocks: [RestoreBlock] { blocks }
+
+    /// Runs separated by at least one context line can be staged or restored independently.
+    public var blocks: [ChangeBlock] {
+        var result: [ChangeBlock] = []
         for hunk in hunks {
             var old = hunk.oldStart - (hunk.oldCount == 0 ? 0 : 1)
             var new = hunk.newStart - (hunk.newCount == 0 ? 0 : 1)
@@ -26,14 +32,14 @@ extension FilePatch {
                     if hunk.lines[index].kind == .deletion { old += 1 } else { new += 1 }
                     index += 1
                 }
-                result.append(RestoreBlock(change: change, oldLines: startOld..<old, newLines: startNew..<new))
+                result.append(ChangeBlock(change: change, oldLines: startOld..<old, newLines: startNew..<new))
             }
         }
         return result
     }
 }
 
-extension RestoreBlock {
+extension ChangeBlock {
     /// Advance over complete lines. A line split between chunks ends in a later chunk.
     static func advance(_ remaining: inout Int, in bytes: Span<UInt8>, from start: Int = 0) -> Int {
         var offset = start

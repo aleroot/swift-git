@@ -16,11 +16,11 @@ extension Repository {
     }
 
     /// Restores just the selected run of changed lines, preserving other edits byte for byte.
-    public func restore(_ block: RestoreBlock, in target: RestoreTarget) throws(GitError) {
+    public func restore(_ block: ChangeBlock, in target: RestoreTarget) throws(GitError) {
         try restore(block.change, block: block, in: target)
     }
 
-    private func restore(_ change: FileChange, block: RestoreBlock?, in target: RestoreTarget) throws(GitError) {
+    private func restore(_ change: FileChange, block: ChangeBlock?, in target: RestoreTarget) throws(GitError) {
         try Cancellation.check()
         guard let root = layout.workingDirectory else { throw .bareRepository }
         try Self.validate(change.path)
@@ -79,7 +79,7 @@ extension Repository {
     }
 
     private func restoreWorking(
-        _ change: FileChange, block: RestoreBlock?, root: String, lock: borrowing AtomicFile, indexStamp: stat
+        _ change: FileChange, block: ChangeBlock?, root: String, lock: borrowing AtomicFile, indexStamp: stat
     ) throws(GitError) {
         let name = change.path
         guard let old = change.old, let id = old.id, change.oldPath == nil,
@@ -125,24 +125,24 @@ extension Repository {
     /// Hash the reviewed file and splice the replacement in one pass. Discard the temporary
     /// output if the hash differs. No working file or assembled result is held in memory.
     private func writeBlock(
-        _ block: RestoreBlock, base id: ObjectID, reviewed: ObjectID, path: String, size: Int,
+        _ block: ChangeBlock, base id: ObjectID, reviewed: ObjectID, path: String, size: Int,
         to output: borrowing AtomicFile
     ) throws(GitError) {
         let base = try checkedBlob(id)
-        let range = RestoreBlock.bytes(block.oldLines, in: base.span)
+        let range = ChangeBlock.bytes(block.oldLines, in: base.span)
         var prefix = block.newLines.lowerBound, skip = block.newLines.count
         var inserted = false
         var hash = ObjectHasher(type: .blob, size: size, algorithm: objectFormat)
         let found = try FileSystem.read(path, noFollow: true) { (chunk) throws(GitError) in
             hash.update(chunk)
-            let start = RestoreBlock.advance(&prefix, in: chunk)
+            let start = ChangeBlock.advance(&prefix, in: chunk)
             if start > 0 { try output.write(chunk.extracting(..<start)) }
             guard prefix == 0 else { return }
             if !inserted {
                 try output.write(base.span.extracting(range))
                 inserted = true
             }
-            let end = RestoreBlock.advance(&skip, in: chunk, from: start)
+            let end = ChangeBlock.advance(&skip, in: chunk, from: start)
             if end < chunk.count { try output.write(chunk.extracting(end...)) }
         }
         guard found, hash.finalize() == reviewed else { throw .staleChange(path: block.change.path) }
@@ -150,7 +150,7 @@ extension Repository {
     }
 
     private func unstage(
-        _ change: FileChange, block: RestoreBlock?, index: GitIndex, lock: borrowing AtomicFile
+        _ change: FileChange, block: ChangeBlock?, index: GitIndex, lock: borrowing AtomicFile
     ) throws(GitError) {
         let tip = try head().commitID
         let name = change.path
@@ -194,11 +194,11 @@ extension Repository {
         guard try head().commitID == tip else { throw .staleChange(path: name) }
     }
 
-    private func restoredBlob(_ block: RestoreBlock, old: ObjectID, new: ObjectID) throws(GitError) -> ObjectID {
+    private func restoredBlob(_ block: ChangeBlock, old: ObjectID, new: ObjectID) throws(GitError) -> ObjectID {
         let base = try checkedBlob(old)
         let staged = try checkedBlob(new)
-        let range = RestoreBlock.bytes(block.newLines, in: staged.span)
-        let original = RestoreBlock.bytes(block.oldLines, in: base.span)
+        let range = ChangeBlock.bytes(block.newLines, in: staged.span)
+        let original = ChangeBlock.bytes(block.oldLines, in: base.span)
         if range.count == staged.count && original.count == base.count {
             return old
         }

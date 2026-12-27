@@ -17,7 +17,10 @@ import Testing
         let repo = try f.open()
         let changes = try repo.changes(.unstaged)
         let change = try #require(changes.first { $0.path == "a" })
-        let block = try #require(repo.patch(for: change).restoreBlocks.first)
+        let patch = try repo.patch(for: change)
+        let block: ChangeBlock = try #require(patch.blocks.first)
+        let legacy: [RestoreBlock] = patch.restoreBlocks
+        #expect(legacy == patch.blocks)
         try repo.stage(block)
         #expect(try f.git("show", ":a") == "first\ntwo\nthree")
         #expect(throws: GitError.self) { try repo.stage(block) }

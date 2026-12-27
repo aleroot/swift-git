@@ -8,7 +8,7 @@ extension Repository {
     }
 
     /// Stage only this run of lines. Leave the executable bit and other edits alone.
-    public func stage(_ block: RestoreBlock) throws(GitError) {
+    public func stage(_ block: ChangeBlock) throws(GitError) {
         try stage([block.change], block: block)
     }
 
@@ -43,7 +43,7 @@ extension Repository {
         LooseObjectStore(directory: try Self.physical(layout.commonDirectory) + "/objects", algorithm: objectFormat)
     }
 
-    private func stage(_ changes: [FileChange], block: RestoreBlock?) throws(GitError) {
+    private func stage(_ changes: [FileChange], block: ChangeBlock?) throws(GitError) {
         guard !changes.isEmpty else { return }
         let config = configuration()
         guard let (directory, filter) = workingTree(config) else { throw .bareRepository }
@@ -88,8 +88,8 @@ extension Repository {
                     var mode = new.mode
                     if let block, let old = change.old, let baseID = old.id {
                         let base = try checkedBlob(baseID)
-                        let before = RestoreBlock.bytes(block.oldLines, in: base.span)
-                        let selected = RestoreBlock.bytes(block.newLines, in: bytes.span)
+                        let before = ChangeBlock.bytes(block.oldLines, in: base.span)
+                        let selected = ChangeBlock.bytes(block.newLines, in: bytes.span)
                         id = try store.writeBlob(
                             prefix: base.span.extracting(..<before.lowerBound),
                             replacement: bytes.span.extracting(selected),
